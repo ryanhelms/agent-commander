@@ -253,6 +253,8 @@ func (s *service) registerAgentRoutes(mux *routeMux, operations *operationRoutes
 	// Versioned protected delegation is an explicit unavailable path. It does
 	// not share the legacy handler or advertise an executable operation.
 	mux.handle("POST /v1/runs/{run}/delegations-v2", ownerOrWorker(WorkerSelf), s.protectedDelegateHandler())
+	// Protected run creation remains a distinct, refusal-only owner route.
+	mux.handle("POST /v1/protected-runs", ownerOnly, s.protectedRunHandler())
 	operations.handle(mux, contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current(), System: true},
 		"commander.agents.delegate", 1, "POST /v1/runs/{run}/workers", ownerOrWorker(WorkerSelf), s.handle(s.delegate))
 }

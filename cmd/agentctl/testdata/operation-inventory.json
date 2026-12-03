@@ -851,6 +851,14 @@
       "hosted": false
     },
     {
+      "pattern": "POST /v1/protected-runs",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
       "pattern": "POST /v1/requests/{qid}/reconcile",
       "classes": [
         "owner",
@@ -2702,6 +2710,10 @@
     },
     {
       "scope": "route/POST /v1/projects",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/protected-runs",
       "reason": "no verified operation binding"
     },
     {

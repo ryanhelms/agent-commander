@@ -177,9 +177,12 @@ unsupported services without sending the request to the legacy launch route.
 Compatibility with actual old binaries still needs verification. The current
 route validates its caller and request, then reports protected execution as
 unavailable before looking up a receipt or creating a worker. Its refusal does
-not establish current policy authority or isolation. Protected run creation,
-client bindings, durable mode and downgrade fencing remain separate work;
-legacy delegation and its receipt format are unchanged.
+not establish current policy authority or isolation. A distinct owner-only
+protected-run route validates its bounded request and refuses before project or
+receipt lookup, hooks, state changes or launch. Its unbound route is recorded
+as unresolved; CLI/MCP clients, a durable mode and downgrade fencing remain
+separate work. Legacy run creation, delegation and their receipt formats are
+unchanged. [Run refusal](../internal/service/protected_run.go)
 
 The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.
 

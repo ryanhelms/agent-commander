@@ -149,6 +149,7 @@ internal/service/native_session.go          agents
 internal/service/operation_projection.go    agents
 internal/service/output_batch.go            agents
 internal/service/projects.go                agents
+internal/service/protected_run.go           agents      # protected run refusal route
 internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
 internal/service/prompt.go                  agents
 internal/service/provider_session.go        agents

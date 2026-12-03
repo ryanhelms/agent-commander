@@ -204,6 +204,9 @@ enum ServiceRoutes {
         ServiceRoute(method: "POST", path: "/v1/plugins/\(ServiceRoute.pathSegment(idValue))/sharing", isEventStream: false)
     }
 
+    /// POST /v1/protected-runs
+    static let postProtectedRuns = ServiceRoute(method: "POST", path: "/v1/protected-runs", isEventStream: false)
+
     /// GET /v1/projects
     static let getProjects = ServiceRoute(method: "GET", path: "/v1/projects", isEventStream: false)
 
