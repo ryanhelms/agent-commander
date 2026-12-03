@@ -2,6 +2,7 @@ package service
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 )
@@ -75,7 +76,26 @@ func (s *service) recoverProjects() bool {
 }
 
 func (s *service) listProjects(req *http.Request, actor string) (outcome, error) {
-	return read(map[string][]*Project{"projects": append([]*Project{}, s.agentsState().Projects...)}), nil
+	projects := s.agentsState().Projects
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return outcome{}, bad("invalid project query")
+	}
+	if ids, present := query["workspace_id"]; present {
+		if len(ids) != 1 || ids[0] == "" {
+			return outcome{}, bad("provide one nonempty workspace_id")
+		}
+		if _, err := s.localWorkspace(ids[0]); err != nil {
+			return outcome{}, err
+		}
+		projects = make([]*Project, 0)
+		for _, project := range s.agentsState().Projects {
+			if project.WorkspaceID == ids[0] {
+				projects = append(projects, project)
+			}
+		}
+	}
+	return read(map[string][]*Project{"projects": append([]*Project{}, projects...)}), nil
 }
 
 func (s *service) openProject(req *http.Request, actor string) (outcome, error) {

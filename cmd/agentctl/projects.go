@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,8 @@ func projectOperation(args []string) (string, string, any, error) {
 		return call.method, call.path, call.input, err
 	case len(args) == 1 && args[0] == "list":
 		return "GET", "/v1/projects", nil, nil
+	case len(args) == 3 && args[0] == "list" && args[1] == "--workspace" && args[2] != "":
+		return "GET", "/v1/projects?" + url.Values{"workspace_id": {args[2]}}.Encode(), nil, nil
 	case len(args) >= 1 && len(args) <= 2 && args[0] == "open":
 		path := "."
 		if len(args) == 2 {
@@ -30,7 +33,7 @@ func projectOperation(args []string) (string, string, any, error) {
 		}
 		return "POST", "/v1/projects", map[string]string{"path": absolute}, nil
 	default:
-		return "", "", nil, errors.New("usage: agentctl project list | project open [--open] [DIRECTORY] | project root get PROJECT HOST | project root set PROJECT HOST ROOT")
+		return "", "", nil, errors.New("usage: agentctl project list [--workspace WORKSPACE_ID] | project open [--open] [DIRECTORY] | project root get PROJECT HOST | project root set PROJECT HOST ROOT")
 	}
 }
 

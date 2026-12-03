@@ -92,7 +92,8 @@ var projectCommand = command{
 	name: "project",
 	usage: `  agentctl project open [--open] [DIRECTORY]
                                          Register a project (defaults to the calling directory)
-  agentctl project list                  List registered projects`,
+  agentctl project list [--workspace WORKSPACE_ID]
+                                         List registered projects`,
 	call: func(args []string) (apiCall, error) {
 		args, destination := cockpitLaunchArgs(args)
 		method, path, input, err := projectOperation(args[1:])

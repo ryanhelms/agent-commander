@@ -3,8 +3,11 @@ package service
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -195,10 +198,70 @@ func TestLegacyProjectsKeepIdentityInPersonalWorkspace(t *testing.T) {
 		if err := json.Unmarshal(body, &projects); err != nil || len(projects.Projects) != 1 || projects.Projects[0].ID != "p-existing" || projects.Projects[0].WorkspaceID != workspaceID {
 			t.Fatalf("project identity or workspace changed: %s (%v)", body, err)
 		}
+		filtered := f.call("GET", "/v1/projects?workspace_id="+url.QueryEscape(workspaceID), "", nil, http.StatusOK, "")
+		if string(filtered) != string(body) {
+			t.Fatalf("filtered legacy project changed across restart: %s, want %s", filtered, body)
+		}
 		f.call("GET", "/v1/workspaces", "invalid-token", nil, http.StatusForbidden, "")
 	}
 	if _, err := os.Stat(filepath.Join(checkout, ".agent-commander")); !os.IsNotExist(err) {
 		t.Fatalf("migration wrote to checkout: %v", err)
+	}
+}
+
+func TestProjectsWorkspaceFilter(t *testing.T) {
+	f := newFixture(t)
+	var workspace struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &workspace); err != nil || len(workspace.Workspaces) != 1 {
+		t.Fatalf("workspace list: %+v (%v)", workspace, err)
+	}
+	id := url.QueryEscape(workspace.Workspaces[0].ID)
+	if got := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, ""); string(got) != "{\"projects\":[]}\n" {
+		t.Fatalf("empty workspace: %s", got)
+	}
+	f.call("POST", "/v1/projects", "", map[string]string{"path": t.TempDir()}, http.StatusCreated, "")
+	all := f.call("GET", "/v1/projects", "", nil, http.StatusOK, "")
+	filtered := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, "")
+	if string(all) != string(filtered) {
+		t.Fatalf("workspace projects %s, want %s", filtered, all)
+	}
+	f.call("GET", "/v1/projects?workspace_id=missing", "", nil, http.StatusNotFound, "")
+	f.call("GET", "/v1/projects?workspace_id=", "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?workspace_id="+id+"&workspace_id="+id, "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?workspace_id=other;ignored&workspace_id="+id, "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?unrelated=bad;value", "", nil, http.StatusBadRequest, "")
+	worker := f.run()
+	f.call("GET", "/v1/projects?workspace_id="+id, worker.Token, nil, http.StatusForbidden, "")
+	r := httptest.NewRequest("GET", "/v1/projects?workspace_id="+id, nil)
+	r.Header.Set(deviceHeader, "peer")
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("device request returned %d", w.Code)
+	}
+	if !slices.ContainsFunc(Routes(f.api), func(r Route) bool {
+		return r.Pattern == "GET /v1/projects" && slices.Equal(r.Classes, []AuthClass{ClassOwner}) && !r.Hosted
+	}) {
+		t.Fatal("project list must remain owner-only and unavailable to hosted clients")
+	}
+}
+
+func TestProjectsWorkspaceFilterExcludesOtherAssociations(t *testing.T) {
+	s := newSectionTestService(nil)
+	id := s.ensurePersonalWorkspace().ID
+	s.agentsState().Projects = []*Project{
+		{ID: "p-matching", WorkspaceID: id},
+		{ID: "p-other", WorkspaceID: "another-workspace"},
+	}
+	result, err := s.listProjects(httptest.NewRequest("GET", "/v1/projects?workspace_id="+url.QueryEscape(id), nil), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := result.body.(map[string][]*Project)["projects"]
+	if len(projects) != 1 || projects[0].ID != "p-matching" {
+		t.Fatalf("unexpected filtered projects: %+v", projects)
 	}
 }
 
