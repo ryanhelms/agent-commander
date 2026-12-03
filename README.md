@@ -267,6 +267,8 @@ From a Commander-managed coordinator, `agentctl network-online` lists accepted c
 
 `agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
 
+`agentctl network-submit < submission.json` sends one coordinator operation using the same `id` and `targets` object as `commander_network_submit`. The caller supplies the stable operation ID. The command reads up to 16 MiB from stdin and makes one submission; the device separately enforces its encoded request limit. If a response is uncertain, inspect the receipt before deciding whether to retry. Previously recorded IDs may conflict if an older MCP client rounded or normalized a number.
+
 `agentctl network-receipt ID` retrieves the coordinator's receipt for a previously submitted operation. Receipt lookup can recover an uncertain submission and resend its original operation after the relay confirms it is absent. If the lookup itself fails or is canceled, its outcome may be uncertain.
 
 `agentctl network-board-list [--workspace ID]` lists shared workspaces, or the cards in a specified workspace. This command exposes listing only; board claim, release, complete and comment actions are not available through it.

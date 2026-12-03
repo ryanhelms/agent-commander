@@ -9,15 +9,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type networkTarget struct {
-	Resource string         `json:"resource" jsonschema:"resource ID returned by discovery"`
-	Action   string         `json:"action" jsonschema:"exact action permitted on the resource"`
-	Payload  map[string]any `json:"payload" jsonschema:"arguments matching actionContracts[action].payloadSchema returned by discovery"`
-}
-type networkSubmit struct {
-	ID      string          `json:"id" jsonschema:"stable operation ID used for retries of the same intent and for receipt lookup"`
-	Targets []networkTarget `json:"targets" jsonschema:"one entry per intended resource and action"`
-}
+type networkTarget = networkclient.SubmitTarget
+type networkSubmit = networkclient.Submit
 type networkReceipt struct {
 	ID string `json:"id" jsonschema:"original operation ID"`
 }
@@ -53,11 +46,18 @@ func registerNetworkTools(s *mcp.Server, run, actor, token, path string) error {
 	mcp.AddTool(s, &mcp.Tool{Name: "commander_network_submit", Description: "Send one authorized operation to one or more shared resources. Reuse the same ID to reconcile an uncertain reply."}, func(ctx context.Context, req *mcp.CallToolRequest, _ networkSubmit) (*mcp.CallToolResult, any, error) {
 		// The SDK validates the typed schema before this callback, but its
 		// map decoder rounds dynamic numbers. Bind from the original request.
-		in, err := decodeNetworkSubmit(req.Params.Arguments)
+		in, err := networkclient.BindSubmit(req.Params.Arguments)
 		if err != nil {
 			return nil, nil, err
 		}
-		return textResult(c.Coordinator(ctx, "submit", run, actor, in))
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		result, err := c.Coordinator(ctx, "submit", run, actor, in)
+		if err != nil {
+			return nil, nil, networkclient.SubmitAttemptError(in.ID, err)
+		}
+		return textResult(result, nil)
 	})
 	register(s, "commander_network_receipt", "Read per-recipient outcomes and results for an operation previously submitted by this coordinator.", func(ctx context.Context, in networkReceipt) (json.RawMessage, error) {
 		return c.Coordinator(ctx, "receipt", run, actor, in)

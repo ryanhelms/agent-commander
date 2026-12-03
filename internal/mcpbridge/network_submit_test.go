@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"agentcommander/internal/localapi"
+	"agentcommander/internal/networkclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -226,7 +227,7 @@ func TestNetworkSubmitValidatorAllowsFittingEncodedRequests(t *testing.T) {
 		if len(encoded) > 1<<20 {
 			t.Fatalf("invalid fixture encodes to %d", len(encoded))
 		}
-		if _, err := decodeNetworkSubmit(json.RawMessage(raw)); err != nil {
+		if _, err := networkclient.BindSubmit(json.RawMessage(raw)); err != nil {
 			t.Fatalf("rejected submission of %d encoded bytes: %v", len(encoded), err)
 		}
 	}
