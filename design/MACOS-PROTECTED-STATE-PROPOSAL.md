@@ -1,6 +1,6 @@
 # macOS protected state and worker boundary
 
-**Status: proposal for #484 and #485; no authority or cutover is enabled.** This is a candidate to evaluate with the client-flow work. It does not change the workspace, project, repository, or run contracts.
+**Status: selected direction for #484 and #485; no authority or cutover is enabled.** The signed broker and isolated-worker approach is selected for implementation with the client-flow work. It does not change the workspace, project, repository, or run contracts, and its security properties remain to be proven.
 
 ## Requirement and current position
 
@@ -16,7 +16,7 @@ The current same-user private-store work provides held descriptors, protected fi
 | Signed, sandboxed per-user service and sandboxed workers | Uses Apple App Sandbox and avoids a privileged daemon. | A sandboxed app's container is still under the user's home and may be within a checkout. Sandboxing alone does not prove placement, worker launch identity, or old-writer fencing; inherited static sandbox rights and dynamically granted file access need careful separation. It is viable only if an independently verified placement and worker deployment meet all acceptance gates below. |
 | Signed privileged broker, managed storage, isolated worker VM | Separates the broker's operating-system identity from the worker and can minimize what a guest sees. | Requires installation, user approval, managed storage and VM lifecycle; neither a privileged helper nor a separate volume by itself proves checkout exclusion or authenticated per-launch access. More code and recovery paths require independent review. |
 
-The broker/VM candidate is the next design to investigate, not a choice already proven safe. Apple describes [XPC service types and privilege isolation](https://developer.apple.com/documentation/xpc), [App Sandbox](https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox), and [explicit VM directory sharing](https://developer.apple.com/documentation/virtualization/shared-directories). Apple documents that child sandbox inheritance is not equivalent to XPC privilege separation and inherits static rather than dynamically granted rights: [sandbox inheritance](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html).
+The selected broker and isolated-worker approach is not yet proven safe; the worker VM and storage placement remain subject to the acceptance gates below. Apple describes [XPC service types and privilege isolation](https://developer.apple.com/documentation/xpc), [App Sandbox](https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox), and [explicit VM directory sharing](https://developer.apple.com/documentation/virtualization/shared-directories). Apple documents that child sandbox inheritance is not equivalent to XPC privilege separation and inherits static rather than dynamically granted rights: [sandbox inheritance](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html).
 
 ## Candidate design
 
