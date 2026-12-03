@@ -235,6 +235,12 @@ func credentialStageBytes(raw []byte) ([]byte, error) {
 // It leaves member values to its visitor so large opaque values need not fit
 // the per-member canonical profile. The visitor must not mutate raw bytes.
 func scanLegacyTypedObject(raw []byte, maxBytes int, visit func(string, json.RawMessage) error) error {
+	return scanLegacyTypedObjectLimited(raw, maxBytes, 0, visit)
+}
+
+// A positive maxKeyBytes bounds encoded key work before case-fold comparisons.
+// Zero preserves the original scanner's limit and behavior.
+func scanLegacyTypedObjectLimited(raw []byte, maxBytes, maxKeyBytes int, visit func(string, json.RawMessage) error) error {
 	if len(raw) > maxBytes {
 		return errors.New("legacy state exceeds validation limit")
 	}
@@ -266,6 +272,9 @@ func scanLegacyTypedObject(raw []byte, maxBytes int, visit func(string, json.Raw
 		quote := bytes.IndexByte(keyBytes, '"')
 		if quote < 0 {
 			return errors.New("invalid legacy state key")
+		}
+		if maxKeyBytes > 0 && len(keyBytes)-quote > maxKeyBytes {
+			return errors.New("legacy state key exceeds validation limit")
 		}
 		keyObject := append([]byte{'{'}, keyBytes[quote:]...)
 		keyObject = append(keyObject, ':', '0', '}')

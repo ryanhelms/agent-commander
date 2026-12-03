@@ -41,7 +41,11 @@ func TestLegacyStatePairExactBytesAndMissingSection(t *testing.T) {
 		}
 		store := &credentialTestStore{}
 		status, err := stageLegacyStatePair(store, source)
-		if err != nil || status.WorkspaceSectionPresent != present || status.CrossReferences != LegacyCrossReferencesUnavailable {
+		want := LegacyCrossReferencesUnavailable
+		if present {
+			want = LegacyCrossReferencesInconsistent
+		}
+		if err != nil || status.WorkspaceSectionPresent != present || status.CrossReferences != want {
 			t.Fatalf("status: %+v %v", status, err)
 		}
 		if len(store.value) < pairedStateHeaderSize || string(store.value[:8]) != pairedStateMagic || (store.value[8] == 1) != present {
@@ -185,7 +189,7 @@ func TestLegacyStatePairRealCheckout(t *testing.T) {
 	store := newServiceStateStageTestStore(t, checkout)
 	defer store.Close()
 	status, err := StageLegacyServiceWorkspaceState(store, checkout)
-	if err != nil || !status.WorkspaceSectionPresent || status.CrossReferences != LegacyCrossReferencesUnavailable {
+	if err != nil || !status.WorkspaceSectionPresent || status.CrossReferences != LegacyCrossReferencesInconsistent {
 		t.Fatalf("stage: %+v %v", status, err)
 	}
 	if _, err := InspectLegacyServiceWorkspaceState(store, checkout); err != nil {

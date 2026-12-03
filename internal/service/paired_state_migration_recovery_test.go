@@ -152,7 +152,7 @@ func testLegacyStatePairRecovery(t *testing.T, written bool) {
 	}
 	defer store.Close()
 	status, err := InspectLegacyServiceWorkspaceState(store, checkout)
-	if err != nil || !status.WorkspaceSectionPresent || status.CrossReferences != LegacyCrossReferencesUnavailable {
+	if err != nil || !status.WorkspaceSectionPresent || status.CrossReferences != LegacyCrossReferencesInconsistent {
 		t.Fatalf("recovered stage: %+v %v", status, err)
 	}
 	if _, err := RecoverLegacyServiceWorkspaceStateStage(store, checkout, pending); !errors.Is(err, privatestore.ErrTransactionRecoveryRequired) {

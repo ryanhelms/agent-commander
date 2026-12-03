@@ -15,7 +15,8 @@ const pairedStateMagic = "ACPAIR01"
 const LegacyCrossReferencesUnavailable = "unavailable"
 
 // LegacyStatePairStatus describes the captured bytes, not an authorization or
-// a guarantee of a simultaneous snapshot. Cross-references are not validated.
+// a guarantee of a simultaneous snapshot. CrossReferences covers only the
+// captured project/run references described by classifyLegacyReferences.
 type LegacyStatePairStatus struct {
 	WorkspaceSectionPresent bool
 	CrossReferences         string
@@ -134,16 +135,19 @@ func readLegacyStatePair(source pairedLegacySource) ([]byte, LegacyStatePairStat
 	if err != nil {
 		return nil, LegacyStatePairStatus{}, err
 	}
+	var workspace *workspaceDocument
 	if exists {
-		if _, err := validateWorkspaceMigrationDocument(section); err != nil {
+		value, err := validateWorkspaceMigrationDocument(section)
+		if err != nil {
 			return nil, LegacyStatePairStatus{}, err
 		}
+		workspace = &value
 	}
 	framed, err := encodeLegacyStatePair(core, section, exists)
 	if err != nil {
 		return nil, LegacyStatePairStatus{}, err
 	}
-	return framed, LegacyStatePairStatus{WorkspaceSectionPresent: exists, CrossReferences: LegacyCrossReferencesUnavailable}, nil
+	return framed, LegacyStatePairStatus{WorkspaceSectionPresent: exists, CrossReferences: classifyLegacyReferences(core, workspace)}, nil
 }
 
 // A fixed header holds the magic, presence flag and two big-endian lengths.
