@@ -260,19 +260,14 @@ func initializeInstanceStore(home, stateDir string, roots CheckoutRoots, checkpo
 		return nil, err
 	}
 	if err := step("directory"); err != nil {
-		dir.Close()
-		return nil, err
+		return nil, closeWithCause(err, dir.Close)
 	}
 	marker, err := json.Marshal(storeMarker{1, snapshot.RegistryID, record.ID, revision})
 	if err == nil {
 		err = dir.WriteAtomic(instanceMarker, marker)
 	}
-	closeErr := dir.Close()
-	if err != nil {
+	if err := closeWithCause(err, dir.Close); err != nil {
 		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
 	}
 	if err := step("marker"); err != nil {
 		return nil, err
@@ -286,12 +281,8 @@ func initializeInstanceStore(home, stateDir string, roots CheckoutRoots, checkpo
 	if err == nil {
 		keyDigest, err = instanceKeyDigest(dir)
 	}
-	closeErr = dir.Close()
-	if err != nil {
+	if err := closeWithCause(err, dir.Close); err != nil {
 		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
 	}
 	if err := step("key"); err != nil {
 		return nil, err
@@ -403,12 +394,8 @@ func recoverInstanceStore(home, stateDir string, roots CheckoutRoots) (*Director
 			keyDigest, err = instanceKeyDigest(dir)
 		}
 	}
-	closeErr := dir.Close()
-	if err != nil {
+	if err := closeWithCause(err, dir.Close); err != nil {
 		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
 	}
 	if err := verifyInstancePath(path, stateFile); err != nil {
 		return nil, err

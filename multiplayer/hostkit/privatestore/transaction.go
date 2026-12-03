@@ -70,28 +70,53 @@ type InstanceStore struct {
 }
 
 func newInstanceStore(dir *Directory) (*InstanceStore, error) {
-	markerBytes, exists, err := dir.ReadEntry(instanceMarker, 1024)
+	id, key, err := loadInstanceStoreIdentity(dir.ReadEntry, dir.Close)
+	if err != nil {
+		return nil, err
+	}
+	return &InstanceStore{dir: dir, key: key, id: id}, nil
+}
+
+// closeWithCause closes one owned resource and preserves both errors when the
+// operation and close fail. A sole error is returned unchanged.
+func closeWithCause(cause error, closeResource func() error) error {
+	closeErr := closeResource()
+	if cause == nil {
+		return closeErr
+	}
+	if closeErr == nil {
+		return cause
+	}
+	return errors.Join(cause, closeErr)
+}
+
+// loadInstanceStoreIdentity transfers the read key and directory ownership to
+// its caller on success. On failure it clears any returned key buffer and
+// closes the directory, preserving a separately returned close error.
+func loadInstanceStoreIdentity(read func(string, int64) ([]byte, bool, error), closeDirectory func() error) (string, []byte, error) {
+	fail := func(cause error) (string, []byte, error) {
+		return "", nil, closeWithCause(cause, closeDirectory)
+	}
+	markerBytes, exists, err := read(instanceMarker, 1024)
 	if err != nil || !exists {
-		dir.Close()
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
-		return nil, ErrInstanceStoreRecoveryRequired
+		return fail(ErrInstanceStoreRecoveryRequired)
 	}
 	var marker storeMarker
 	if err := decodeCanonical(markerBytes, &marker); err != nil || !validInstanceID(marker.InstanceID) {
-		dir.Close()
-		return nil, ErrInstanceStoreRecoveryRequired
+		return fail(ErrInstanceStoreRecoveryRequired)
 	}
-	key, exists, err := dir.ReadEntry(instanceKey, 32)
+	key, exists, err := read(instanceKey, 32)
 	if err != nil || !exists || len(key) != 32 {
-		dir.Close()
+		clear(key)
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
-		return nil, ErrInstanceStoreRecoveryRequired
+		return fail(ErrInstanceStoreRecoveryRequired)
 	}
-	return &InstanceStore{dir: dir, key: key, id: marker.InstanceID}, nil
+	return marker.InstanceID, key, nil
 }
 
 func (s *InstanceStore) Close() error {
