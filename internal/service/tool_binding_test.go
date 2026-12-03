@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,7 +112,8 @@ func TestGrantBindsForTheNextCoordinator(t *testing.T) {
 	f.callEcho(granted, http.StatusForbidden)
 }
 
-// Invalid or unavailable current grants deny calls until a good file binds.
+// Invalid or unavailable observed grants deny calls; a later good file binds
+// a new generation for new coordinators.
 func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	f := newToolFixture(t, echoTool())
 	grantEcho(t, f.dir, f.dir)
@@ -142,6 +144,118 @@ func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	}
 	if list := decodePlugins(t, f.call(http.MethodGet, "/v1/plugins", "", nil, http.StatusOK, "")); list.LoadError != "" {
 		t.Fatalf("load error kept after a good file: %q", list.LoadError)
+	}
+}
+
+func TestScopedToolFailedLoadRetriesUnchangedSignature(t *testing.T) {
+	dir := t.TempDir()
+	grantEcho(t, dir, dir)
+	attempts := 0
+	fail := false
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(json.RawMessage) (toolregistry.Handler, error) {
+		attempts++
+		if fail {
+			return nil, errors.New("temporary fixture failure")
+		}
+		return echoTool().Run, nil
+	}
+	b, err := newToolBinding(dir, ToolSource{Compiled: []toolregistry.Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	b.now = func() time.Time { return now }
+	b.pin("old")
+	if !b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 1 {
+		t.Fatal("initial grant did not bind")
+	}
+	callbacks := 0
+	b.onLoad = func(g *toolGeneration) {
+		callbacks++
+		if current, loadErr := b.state(); current != g || loadErr != nil {
+			t.Error("callback did not observe the successful load")
+		}
+	}
+
+	fail = true
+	grantEcho(t, dir, dir)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 2 {
+		t.Fatal("failed load did not deny the old binding")
+	}
+	failedSignature := b.fileSignature()
+	b.pin("during-failure")
+	now = now.Add(toolLoadRetryInterval - time.Nanosecond)
+	for i := 0; i < 3; i++ {
+		if b.permitsPinned("during-failure", dir, "acme.test.echo", 1) || attempts != 2 {
+			t.Fatal("failed load was admitted or retried before the deadline")
+		}
+	}
+	if callbacks != 0 {
+		t.Fatal("failed load published a generation")
+	}
+
+	now = now.Add(time.Nanosecond)
+	if b.fileSignature() != failedSignature {
+		t.Fatal("fixture changed its file signature before the retry")
+	}
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 3 || callbacks != 0 {
+		t.Fatal("failed retry did not remain denied")
+	}
+	now = now.Add(toolLoadRetryInterval - time.Nanosecond)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 3 {
+		t.Fatal("repeated failure was not throttled")
+	}
+	fail = false
+	now = now.Add(time.Nanosecond)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 4 || callbacks != 1 {
+		t.Fatal("retry did not retire the old binding and publish one generation")
+	}
+	if b.permitsPinned("during-failure", dir, "acme.test.echo", 1) {
+		t.Fatal("coordinator pinned during a failure regained the old binding")
+	}
+	b.pin("new")
+	if !b.permitsPinned("new", dir, "acme.test.echo", 1) || attempts != 4 {
+		t.Fatal("new coordinator did not use the recovered generation")
+	}
+}
+
+func TestScopedToolFailedLoadRetriesNewSignatureImmediately(t *testing.T) {
+	dir := t.TempDir()
+	grantEcho(t, dir, dir)
+	attempts := 0
+	fail := false
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(json.RawMessage) (toolregistry.Handler, error) {
+		attempts++
+		if fail {
+			return nil, errors.New("temporary fixture failure")
+		}
+		return echoTool().Run, nil
+	}
+	b, err := newToolBinding(dir, ToolSource{Compiled: []toolregistry.Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	b.now = func() time.Time { return now }
+	b.pin("old")
+	fail = true
+	grantEcho(t, dir, dir)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 2 {
+		t.Fatal("failed load did not deny")
+	}
+	fail = false
+	grantEcho(t, dir, dir)
+	b.refresh()
+	if attempts != 3 {
+		t.Fatal("new signature did not trigger an immediate retry")
+	}
+	b.pin("new")
+	if !b.permitsPinned("new", dir, "acme.test.echo", 1) {
+		t.Fatal("new coordinator did not use the recovered generation")
 	}
 }
 

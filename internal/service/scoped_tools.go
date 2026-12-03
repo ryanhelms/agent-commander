@@ -67,6 +67,10 @@ func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if current, err := s.scopedToolScope(r); err != nil || current != scope {
+		respondError(w, denied())
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Tools []toolregistry.Descriptor `json:"tools"`
@@ -102,8 +106,8 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	// The implementation remains pinned; current grants and settings must
-	// still authorize it at each sensitive boundary.
+	// The implementation remains pinned; its observed grant generation must
+	// remain unchanged at each sensitive boundary.
 	generation := s.tools.generationForWorker(scope.WorkerID)
 	if generation == nil || generation.registry == nil {
 		respondError(w, denied())
@@ -174,48 +178,72 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, staleToolGrant())
 		return
 	}
+	if current, err := s.scopedToolScope(r); err != nil || current != scope {
+		respondError(w, denied())
+		return
+	}
 	// Connector I/O runs outside the service mutex. Recheck the same scope after
 	// it returns so a run that stopped while waiting cannot receive the result.
 	ctx, cancel := context.WithTimeout(r.Context(), scopedToolTimeout)
 	defer cancel()
+	// This check reduces, but cannot eliminate, the race between cancellation
+	// and external dispatch; the connector must also honor its context.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		respondError(w, &apiError{http.StatusGatewayTimeout, "scoped tool timed out"})
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	result, runErr := tool.Run(ctx, bound, args)
 	outcome := hookFailed
 	defer func() { s.hooks.observe(hookToolCall, subject, outcome, nil) }()
 	current, err := s.scopedToolScope(r)
 	if err != nil || current != scope || generation.registry.Project(scope.ProjectPath).Path != project.Path {
 		if descriptor.Action == toolregistry.Write {
-			respondError(w, &apiError{http.StatusForbidden, "tool result withheld because authorization changed; the external write may already have occurred"})
+			respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusForbidden, "tool result withheld because authorization changed"))
 		} else {
 			respondError(w, denied())
 		}
 		return
 	}
 	if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, invocation.ID, invocation.Version) {
-		message := "tool result withheld because its grant changed or is unavailable"
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusForbidden, "tool result withheld because its grant changed or is unavailable"))
+		return
+	}
+	if current, err := s.scopedToolScope(r); err != nil || current != scope {
 		if descriptor.Action == toolregistry.Write {
-			message += "; the external write may already have occurred"
+			respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusForbidden, "tool result withheld because authorization changed"))
+		} else {
+			respondError(w, denied())
 		}
-		respondError(w, &apiError{http.StatusForbidden, message})
 		return
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		respondError(w, &apiError{http.StatusGatewayTimeout, "scoped tool timed out"})
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusGatewayTimeout, "scoped tool timed out"))
 	case ctx.Err() != nil:
 		return
 	case errors.Is(runErr, toolregistry.ErrNotFound):
-		respondError(w, missing("scoped tool resource"))
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusNotFound, "scoped tool resource not found"))
 	case errors.Is(runErr, toolregistry.ErrUnavailable):
-		respondError(w, &apiError{http.StatusServiceUnavailable, toolregistry.ErrUnavailable.Error()})
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusServiceUnavailable, toolregistry.ErrUnavailable.Error()))
 	case errors.Is(runErr, toolregistry.ErrRateLimited):
-		respondError(w, &apiError{http.StatusTooManyRequests, toolregistry.ErrRateLimited.Error()})
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusTooManyRequests, toolregistry.ErrRateLimited.Error()))
 	case runErr != nil || len(result) > scopedToolOutput || !json.Valid(result):
-		respondError(w, &apiError{http.StatusBadGateway, "scoped tool failed or returned an invalid result"})
+		respondError(w, scopedToolPostDispatchError(descriptor.Action, http.StatusBadGateway, "scoped tool failed or returned an invalid result"))
 	default:
 		outcome = hookCompleted
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(result)
 	}
+}
+
+func scopedToolPostDispatchError(action toolregistry.Action, status int, message string) error {
+	if action == toolregistry.Write {
+		message += "; the external write may already have occurred"
+	}
+	return &apiError{status, message}
 }
 
 func staleToolGrant() error {
