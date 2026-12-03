@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -109,10 +110,27 @@ func ValidateProtectedArguments(raw json.RawMessage) error {
 	return nil
 }
 
+// validProtectedRunPath accepts exactly the canonical path built with
+// localapi.Segment. A query, fragment or extra path segment must not redirect
+// the protected suffix to a different service operation.
+func validProtectedRunPath(runPath string) bool {
+	const prefix = "/v1/runs/"
+	if !strings.HasPrefix(runPath, prefix) {
+		return false
+	}
+	segment := strings.TrimPrefix(runPath, prefix)
+	runID, err := url.PathUnescape(segment)
+	if err != nil || !utf8.ValidString(runID) {
+		return false
+	}
+	canonical, err := localapi.Segment(runID)
+	return err == nil && canonical == segment
+}
+
 // DelegateProtected sends one request, never falling back to legacy workers.
 func DelegateProtected(ctx context.Context, client *localapi.Client, runPath, parent string, in DelegateInput) (json.RawMessage, error) {
-	if !utf8.ValidString(runPath) {
-		return nil, errors.New("protected delegation run path must be valid UTF-8")
+	if !validProtectedRunPath(runPath) {
+		return nil, errors.New("invalid protected delegation run path; no request sent")
 	}
 	request, err := ProtectedDelegateBody(parent, in)
 	if err != nil {
