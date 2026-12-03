@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/authorization"
 )
 
@@ -41,7 +42,11 @@ type AttachmentEvidence struct {
 // construct identities and execution scope from authenticated service state,
 // not request-provided fields. WithSnapshot holds its authoritative read gate
 // until the callback returns; every evidence writer must use the same gate.
-// Lock order is policy store, then evidence. The callback must be bounded and
+// A source invokes the callback at most once, synchronously, without retaining
+// it; a successful call invokes it exactly once. It must bound evidence before
+// passing it in, because validation and JSON encoding traverse it before the
+// encoded-size check. These obligations are not enforced against an untrusted
+// source. Lock order is policy store, then evidence. The callback must be bounded and
 // neither it nor the source may re-enter the policy store or perform network IO.
 type EvidenceSource interface {
 	WithSnapshot(context.Context, PolicyVersion, func(LiveEvidence) error) error
@@ -78,12 +83,36 @@ func (r *Runtime) Evaluate(ctx context.Context, request authorization.Request) (
 
 // witnessedVersion is supplied only while the unique coordinator holds its
 // gate. The comparison is made within the same protected view as evaluation.
+func sameRuntimeError(a, b error) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
+	return av.Comparable() && bv.Comparable() && a == b
+}
+
+type viewCallbackFailure struct{ cause error }
+
+func (e *viewCallbackFailure) Error() string { return e.cause.Error() }
+func (e *viewCallbackFailure) Unwrap() error { return e.cause }
+
+type runtimeViewFailure struct {
+	cause            error
+	cancellationOnly bool
+}
+
+func (e *runtimeViewFailure) Error() string { return e.cause.Error() }
+func (e *runtimeViewFailure) Unwrap() error { return e.cause }
+
 func (r *Runtime) evaluate(ctx context.Context, request authorization.Request, witnessedVersion *PolicyVersion) (authorization.Decision, error) {
 	denied := authorization.Decision{Outcome: authorization.Deny}
 	if ctx == nil {
 		return denied, authorization.ErrInvalidRequest
 	}
 	if err := ctx.Err(); err != nil {
+		if sameRuntimeError(err, context.Canceled) || sameRuntimeError(err, context.DeadlineExceeded) {
+			return denied, &runtimeViewFailure{cause: err, cancellationOnly: true}
+		}
 		return denied, err
 	}
 	if r == nil || r.policy == nil || r.evidence == nil {
@@ -95,7 +124,13 @@ func (r *Runtime) evaluate(ctx context.Context, request authorization.Request, w
 	}
 	decision := denied
 	var callbackErr error
+	var token *viewCallbackFailure
+	calls := 0
 	err := r.policy.store.View(ctx, policyRecord, policySizeLimit, func(raw []byte, exists bool) error {
+		calls++
+		if calls != 1 {
+			return authorization.ErrUnavailable
+		}
 		evaluate := func() error {
 			if !exists {
 				return ErrPolicyNotInitialized
@@ -123,40 +158,52 @@ func (r *Runtime) evaluate(ctx context.Context, request authorization.Request, w
 			}
 			calls := 0
 			var evidenceErr error
+			var evidenceToken *viewCallbackFailure
 			err = r.evidence.WithSnapshot(ctx, version, func(evidence LiveEvidence) error {
-				calls++
-				if calls != 1 {
-					evidenceErr = authorization.ErrUnavailable
+				evidenceErr = func() error {
+					calls++
+					if calls != 1 {
+						evidenceErr = authorization.ErrUnavailable
+						return evidenceErr
+					}
+					if err := ctx.Err(); err != nil {
+						evidenceErr = err
+						return err
+					}
+					if evidence.InstanceID != version.InstanceID || evidence.PolicyEpoch != version.Epoch || evidence.Generation == 0 || evidence.PolicyRevision != version.Revision || !validPolicyUTF8(reflect.ValueOf(evidence)) {
+						evidenceErr = authorization.ErrStaleRevision
+						return evidenceErr
+					}
+					rawEvidence, err := json.Marshal(evidence)
+					if err != nil || int64(len(rawEvidence)) > policySizeLimit {
+						evidenceErr = authorization.ErrUnavailable
+						return evidenceErr
+					}
+					var frozen LiveEvidence
+					if err := json.Unmarshal(rawEvidence, &frozen); err != nil {
+						evidenceErr = authorization.ErrUnavailable
+						return evidenceErr
+					}
+					decision, evidenceErr = evaluateEvidence(ctx, request, static, frozen)
 					return evidenceErr
+				}()
+				if evidenceErr != nil {
+					evidenceToken = &viewCallbackFailure{cause: evidenceErr}
+					return evidenceToken
 				}
-				if err := ctx.Err(); err != nil {
-					evidenceErr = err
-					return err
-				}
-				if evidence.InstanceID != version.InstanceID || evidence.PolicyEpoch != version.Epoch || evidence.Generation == 0 || evidence.PolicyRevision != version.Revision || !validPolicyUTF8(reflect.ValueOf(evidence)) {
-					evidenceErr = authorization.ErrStaleRevision
-					return evidenceErr
-				}
-				rawEvidence, err := json.Marshal(evidence)
-				if err != nil || int64(len(rawEvidence)) > policySizeLimit {
-					evidenceErr = authorization.ErrUnavailable
-					return evidenceErr
-				}
-				var frozen LiveEvidence
-				if err := json.Unmarshal(rawEvidence, &frozen); err != nil {
-					evidenceErr = authorization.ErrUnavailable
-					return evidenceErr
-				}
-				decision, evidenceErr = evaluateEvidence(ctx, request, static, frozen)
-				return evidenceErr
+				return nil
 			})
 			if evidenceErr != nil {
+				got, ok := err.(*viewCallbackFailure)
+				if !ok || got != evidenceToken {
+					return errors.Join(authorization.ErrUnavailable, evidenceErr, err)
+				}
 				return evidenceErr
 			}
 			if err != nil {
-				if err == ctx.Err() && (err == context.Canceled || err == context.DeadlineExceeded) {
-					return err
-				}
+				// A source may independently fail with the same cancellation
+				// sentinel as the request. Only a callback token proves the
+				// callback itself observed request cancellation.
 				return errors.Join(authorization.ErrUnavailable, err)
 			}
 			if calls != 1 {
@@ -165,20 +212,48 @@ func (r *Runtime) evaluate(ctx context.Context, request authorization.Request, w
 			return ctx.Err()
 		}
 		callbackErr = evaluate()
-		return callbackErr
-	})
-	if callbackErr != nil {
-		// Preserve separate store failures instead of masking them with a
-		// request-local callback error or cancellation.
-		if err != nil && err != callbackErr && err != ctx.Err() {
-			return denied, errors.Join(authorization.ErrUnavailable, callbackErr, err)
+		if callbackErr != nil {
+			token = &viewCallbackFailure{cause: callbackErr}
+			return token
 		}
-		return denied, callbackErr
+		return nil
+	})
+	if err == nil && calls == 1 && callbackErr == nil {
+		if canceled := ctx.Err(); canceled == nil {
+			return decision, nil
+		} else if sameRuntimeError(canceled, context.Canceled) || sameRuntimeError(canceled, context.DeadlineExceeded) {
+			// A nil View result attests its callback and guard succeeded;
+			// a later cancellation does not make the store uncertain.
+			return denied, &runtimeViewFailure{cause: canceled, cancellationOnly: true}
+		}
 	}
-	if err != nil {
-		return denied, errors.Join(authorization.ErrUnavailable, err)
+	// A trusted InstanceStore returns this exact top-level type only after
+	// invoking this View's callback and attempting its post-callback guard.
+	// A nested error or a value supplied by an arbitrary store is not proof.
+	v, structured := err.(*privatestore.ViewError)
+	verified := structured && v != nil && calls == 1 && v.Revalidated && v.Revalidation == nil
+	if verified {
+		if token == nil {
+			verified = v.Callback == nil
+		} else {
+			got, ok := v.Callback.(*viewCallbackFailure)
+			verified = ok && got == token
+		}
 	}
-	return decision, nil
+	contextErr := ctx.Err()
+	if verified && (v.Context == nil || (contextErr != nil && sameRuntimeError(v.Context, contextErr))) {
+		canceled := sameRuntimeError(contextErr, context.Canceled) || sameRuntimeError(contextErr, context.DeadlineExceeded)
+		if callbackErr == nil && canceled && sameRuntimeError(v.Context, contextErr) {
+			return denied, &runtimeViewFailure{cause: err, cancellationOnly: true}
+		}
+		if canceled && sameRuntimeError(callbackErr, contextErr) && (v.Context == nil || sameRuntimeError(v.Context, contextErr)) {
+			return denied, &runtimeViewFailure{cause: err, cancellationOnly: true}
+		}
+		if callbackErr != nil && contextErr == nil && v.Context == nil {
+			return denied, callbackErr
+		}
+	}
+	return denied, &runtimeViewFailure{cause: errors.Join(authorization.ErrUnavailable, callbackErr, err, contextErr)}
 }
 
 func evaluateEvidence(ctx context.Context, request authorization.Request, static Snapshot, evidence LiveEvidence) (authorization.Decision, error) {

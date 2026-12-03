@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
+	"agentcommander.network/hostkit/argumentdigest"
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/pluginstate"
@@ -160,6 +162,26 @@ func rootHost(r *http.Request) (string, error) {
 }
 
 func rootInput(r *http.Request, absolute bool) (string, error) {
+	raw, _ := r.Context().Value(bodyKey{}).([]byte)
+	// Validate before encoding/json can replace malformed Unicode or collapse
+	// duplicate keys. Only root's typed aliases matter to the legacy decoder;
+	// unrelated case-distinct fields retain their existing meaning.
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return "", bad("invalid root input")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "", bad("invalid root input")
+	}
+	rootFields := 0
+	for key := range fields {
+		if strings.EqualFold(key, "root") {
+			rootFields++
+		}
+	}
+	if rootFields > 1 {
+		return "", bad("invalid root input")
+	}
 	var in struct {
 		Root *string `json:"root"`
 	}

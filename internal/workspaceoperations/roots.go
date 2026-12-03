@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"unicode/utf8"
 
 	"agentcommander/internal/localapi"
 )
@@ -48,6 +49,9 @@ func RootRequest(resource RootResource, id, host string, root *string) (string, 
 	path := "/v1/" + string(resource) + "/" + id + "/roots/" + host
 	if root == nil {
 		return http.MethodGet, path, nil, nil
+	}
+	if !utf8.ValidString(*root) {
+		return "", "", nil, errors.New("root must contain valid UTF-8")
 	}
 	return http.MethodPost, path, map[string]string{"root": *root}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/authorization"
 )
 
@@ -70,10 +71,10 @@ func (s *memoryPolicyStore) View(ctx context.Context, _ string, maxBytes int64, 
 		return errors.New("policy exceeds size limit")
 	}
 	err := fn(append([]byte(nil), s.raw...), s.raw != nil)
-	if canceled := ctx.Err(); canceled != nil {
-		return canceled
+	if canceled := ctx.Err(); err != nil || canceled != nil {
+		return &privatestore.ViewError{Callback: err, Context: canceled, Revalidated: true}
 	}
-	return err
+	return nil
 }
 
 func TestPersistedPolicyExplicitEnrollmentAndRevocation(t *testing.T) {

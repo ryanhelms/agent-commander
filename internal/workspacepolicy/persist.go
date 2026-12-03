@@ -26,6 +26,10 @@ var (
 // PolicyStore must be a protected, exclusively owned store with serialized,
 // durable atomic updates and fail-closed transaction recovery. A plain
 // directory or a source-controlled file is not an authoritative policy store.
+// View must follow the trusted InstanceStore ViewError contract, including its
+// post-callback revalidation, and a nil return must mean both the callback and
+// post-callback revalidation succeeded. A fake or arbitrary implementation is
+// not proof of either property.
 // UpdateAtomic must return a callback error unchanged and make no write when
 // the callback fails; any combined or uncertain result must not masquerade as
 // one of those exact callback errors.

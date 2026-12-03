@@ -485,6 +485,19 @@ func (c *MutationCoordinator) Evaluate(ctx context.Context, runtime *Runtime, re
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	completed := false
+	defer func() {
+		if !completed {
+			c.ready = false
+		}
+	}()
+	decision, err := c.evaluateLocked(ctx, runtime, request)
+	completed = true
+	return decision, err
+}
+
+func (c *MutationCoordinator) evaluateLocked(ctx context.Context, runtime *Runtime, request authorization.Request) (authorization.Decision, error) {
+	denied := authorization.Decision{Outcome: authorization.Deny}
 	if !c.activeLocked() {
 		return denied, ErrMutationCoordinatorClosed
 	}
@@ -525,7 +538,8 @@ func (c *MutationCoordinator) Evaluate(ctx context.Context, runtime *Runtime, re
 	version := PolicyVersion{InstanceID: c.policy.instanceID, Epoch: c.readyEpoch, Revision: c.readyRevision}
 	decision, err := runtime.evaluate(ctx, request, &version)
 	if err != nil {
-		if err != context.Canceled && err != context.DeadlineExceeded {
+		failure, ok := err.(*runtimeViewFailure)
+		if !ok || failure == nil || !failure.cancellationOnly {
 			c.ready = false
 		}
 		return denied, err

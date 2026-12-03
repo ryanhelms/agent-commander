@@ -15,14 +15,19 @@ import (
 //
 // Context cancellation is checked before and after acquiring locks, after the
 // read, and after the callback. A mutex wait itself is not interruptible. View
-// revalidates the store, key and pending-transaction guard after the callback;
-// it does not authorize the caller or fence changes to external evidence.
+// revalidates the store, key and pending-transaction guard after the callback,
+// including when the callback fails or the context is canceled. Filesystem
+// operations are size-bounded but not time-bounded or interruptible here.
+// Failures after the callback use ViewError rather than preserving error
+// identity; use errors.Is/As. A callback panic triggers revalidation and may
+// be represented by ViewPanic when accompanied by another failure. View does
+// not authorize the caller or fence changes to external evidence.
 func (s *InstanceStore) View(ctx context.Context, name string, maxBytes int64, view func([]byte, bool) error) error {
 	if ctx == nil || view == nil {
 		return errors.New("context and instance store view callback are required")
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
 	if s == nil {
 		return errors.New("instance store is closed")
@@ -30,7 +35,7 @@ func (s *InstanceStore) View(ctx context.Context, name string, maxBytes int64, v
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
 	if s.dir == nil {
 		return errors.New("instance store is closed")
@@ -41,27 +46,17 @@ func (s *InstanceStore) View(ctx context.Context, name string, maxBytes int64, v
 	s.dir.mu.Lock()
 	defer s.dir.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
 	if err := s.requireNoTransactionLocked(); err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
 	raw, exists, err := s.dir.readLocked(name, maxBytes)
 	if err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return viewBeforeCallback(err)
 	}
-	viewErr := view(raw, exists)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if viewErr != nil {
-		return viewErr
-	}
-	if err := s.requireNoTransactionLocked(); err != nil {
-		return err
-	}
-	return ctx.Err()
+	return runViewCallback(ctx, func() error { return view(raw, exists) }, s.requireNoTransactionLocked)
 }
