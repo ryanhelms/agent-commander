@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"agentcommander/internal/isolatedcontainer"
 )
 
 func TestStandaloneCheckoutInIsolatedProcess(t *testing.T) {
@@ -45,13 +48,47 @@ func TestStandaloneCheckoutInIsolatedProcess(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--user", "65534:65534",
-		"--tmpfs", "/tmp:rw,nosuid,nodev,noexec,mode=1777", "--mount", "type=bind,src="+checkout.Path+",dst=/workspace",
-		"--env", "HOST_REPOSITORY="+source.Path,
-		"golang:1.26-bookworm", "sh", "-ec", `
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketOutput, err := exec.CommandContext(ctx, docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(socketOutput)), "unix://") {
+		t.Fatalf("local Docker context required: %v", err)
+	}
+	imageOutput, err := exec.CommandContext(ctx, docker, "image", "inspect", "golang:1.26-bookworm", "--format", "{{.Id}}").Output()
+	if err != nil {
+		t.Fatalf("cached fixture image required: %v", err)
+	}
+	mount, err := filepath.EvalSymlinks(checkout.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.CreateTemp(dir, "container-output-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	reservation, err := isolatedcontainer.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := isolatedcontainer.Run(ctx, reservation, isolatedcontainer.Config{
+		Docker: docker, Socket: strings.TrimPrefix(strings.TrimSpace(string(socketOutput)), "unix://"),
+		ImageID: strings.TrimSpace(string(imageOutput)), Checkout: mount, Entrypoint: "/bin/sh", Stdout: output, Stderr: output,
+		Command: []string{"-ec", `
 export HOME=/tmp GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 g() { git -C /workspace -c safe.directory=/workspace "$@"; }
-[ ! -e "$HOST_REPOSITORY" ]
+[ "$(id -u)" = 65534 ]
+grep -q '^CapEff:[[:space:]]*0000000000000000$' /proc/self/status
+grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+if (echo denied > /bin/commander-probe) 2>/dev/null; then exit 3; fi
+python3 -c 'import socket
+s=socket.socket(); s.settimeout(1)
+try: s.connect(("1.1.1.1",53))
+except OSError: pass
+else: raise SystemExit("network reachable")'
+[ ! -e "$1" ]
 [ "$(g rev-parse --git-common-dir)" = .git ]
 [ -z "$(g remote)" ]
 [ "$(cat /workspace/shared)" = original ]
@@ -60,9 +97,11 @@ g add change
 g -c user.name=Fixture -c user.email=fixture@example.test commit -qm worker
 g status --porcelain | grep '^$' || [ -z "$(g status --porcelain)" ]
 g bundle create /workspace/worker-return.bundle commander/docker-worker
-`)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("isolated worker Git operations: %v\n%s", err, output)
+		`, "fixture", source.Path},
+	})
+	if err != nil || outcome != isolatedcontainer.ConfirmedStopped {
+		data, _ := os.ReadFile(output.Name())
+		t.Fatalf("isolated worker Git operations: outcome=%v err=%v\n%s", outcome, err, data)
 	}
 	worker, err := Source(context.Background(), checkout.Path)
 	if err != nil || worker.Base == source.Base || VerifyRevision(context.Background(), checkout, worker.Base) != nil {

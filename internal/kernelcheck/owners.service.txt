@@ -85,6 +85,7 @@ internal/provider/harness_*.go              harnesses
 internal/provider/*.go                      agents      # run launch, runners, history
 internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
+internal/isolatedcontainer/*.go             agents      # unwired isolated container runtime
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
 internal/agentsoperations/*.go              agents      # typed Agents operation adapters
