@@ -133,6 +133,7 @@ internal/service/network_plugin.go          network     # the Network plugin's r
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
 internal/service/workspaces_plugin.go       workspaces  # local workspace state and routes
+internal/service/working_roots.go           workspaces  # lexical working-root resolution
 internal/service/workspaces_operations.go   workspaces  # workspace operation contributions
 internal/service/workspaces_migration_validation.go workspaces # workspace migration preflight
 internal/service/paired_state_migration.go  workspaces  # paired service and workspace state staging

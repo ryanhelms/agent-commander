@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"regexp"
-	"strings"
 
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
@@ -168,23 +166,10 @@ func rootInput(r *http.Request, absolute bool) (string, error) {
 	if err := decode(r, &in); err != nil {
 		return "", err
 	}
-	if in.Root == nil || strings.ContainsRune(*in.Root, 0) {
+	if in.Root == nil {
 		return "", bad("provide a root, or an empty string to clear it")
 	}
-	if *in.Root == "" {
-		return "", nil
-	}
-	if strings.TrimSpace(*in.Root) == "" {
-		return "", bad("root cannot be blank")
-	}
-	root := filepath.Clean(*in.Root)
-	if absolute && !filepath.IsAbs(root) {
-		return "", bad("workspace root must be absolute")
-	}
-	if !filepath.IsAbs(root) && (root == ".." || strings.HasPrefix(root, ".."+string(filepath.Separator))) {
-		return "", bad("project root cannot escape the workspace root")
-	}
-	return root, nil
+	return normalizeWorkingRoot(*in.Root, absolute)
 }
 
 func (s *service) localWorkspace(id string) (*LocalWorkspace, error) {
@@ -222,7 +207,7 @@ func (s *service) workspaceRoot(r *http.Request, _ string) (outcome, error) {
 		return outcome{}, err
 	}
 	root := stateOwner[workspacesState](&s.state).WorkspaceRoots[workspace.ID][host]
-	return read(workingRoot{Host: host, ConfiguredRoot: root, ResolvedRoot: root, Source: "workspace", Resolved: root != ""}), nil
+	return read(resolveWorkspaceWorkingRoot(host, root)), nil
 }
 
 func (s *service) setWorkspaceRoot(r *http.Request, actor string) (outcome, error) {
@@ -263,19 +248,7 @@ func (s *service) projectRoot(r *http.Request, _ string) (outcome, error) {
 	state := stateOwner[workspacesState](&s.state)
 	workspaceRoot := state.WorkspaceRoots[project.WorkspaceID][host]
 	override := state.ProjectRoots[project.ID][host]
-	result := workingRoot{Host: host, ConfiguredRoot: override, ResolvedRoot: workspaceRoot, Source: "inherited"}
-	if override != "" {
-		result.Source = "overridden"
-		if filepath.IsAbs(override) {
-			result.ResolvedRoot = override
-		} else if workspaceRoot != "" {
-			result.ResolvedRoot = filepath.Join(workspaceRoot, override)
-		} else {
-			result.ResolvedRoot = ""
-		}
-	}
-	result.Resolved = result.ResolvedRoot != ""
-	return read(result), nil
+	return read(resolveProjectWorkingRoot(host, workspaceRoot, override)), nil
 }
 
 func (s *service) setProjectRoot(r *http.Request, actor string) (outcome, error) {
