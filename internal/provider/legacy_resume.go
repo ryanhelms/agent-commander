@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"agentcommander/internal/localapi"
@@ -115,8 +114,12 @@ func initializeLegacyResume(ctx context.Context, j job, dir, sessionID string) e
 	}
 	defer cmd.Close()
 	const requestID = "commander-native-resume"
-	cmd.Args = append(cmd.Args, "--resume", sessionID, "--input-format", "stream-json")
-	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"` + requestID + `","request":{"subtype":"initialize"}}` + "\n")
+	if err := cmd.SetArguments(append(cmd.Arguments(), "--resume", sessionID, "--input-format", "stream-json")); err != nil {
+		return err
+	}
+	if err := cmd.SetInputBytes([]byte(`{"type":"control_request","request_id":"` + requestID + `","request":{"subtype":"initialize"}}` + "\n")); err != nil {
+		return err
+	}
 	confirmed, wrongSession := false, false
 	err = cmd.runOutput(func(out io.Reader) error {
 		scan := bufio.NewScanner(out)

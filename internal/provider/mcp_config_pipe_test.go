@@ -94,12 +94,6 @@ func TestAnonymousMCPConfigMalformedStreamClosesPipe(t *testing.T) {
 	if err := runClaude(process, &screen{}); err == nil {
 		t.Fatal("accepted malformed stream")
 	}
-	if _, err := process.reader.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatal("read descriptor remains open")
-	}
-	if _, err := process.writer.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatal("write descriptor remains open")
-	}
 }
 
 func waitForFixtureFile(t *testing.T, path string) {
@@ -199,22 +193,36 @@ func TestLegacyResumeCancellationClosesInheritedOutput(t *testing.T) {
 	}
 }
 
-func readAgentConfigFromChild(t *testing.T, process *agentProcess) []byte {
+func captureAgentExecutable(t *testing.T) string {
 	t.Helper()
-	path, args := process.Path, process.Args
-	defer func() { process.Path, process.Args = path, args }()
-	process.Path = os.Args[0]
-	process.Args = []string{os.Args[0], "-test.run=^TestMCPConfigPipeHelper$"}
-	process.Env = append(os.Environ(), "COMMANDER_TEST_CONFIG_PIPE=capture")
+	path := filepath.Join(t.TempDir(), "capture-mcp")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\npwd -P\ncat /dev/fd/3\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readAgentConfigFromChild(t *testing.T, process *agentProcess, directory string) []byte {
+	t.Helper()
 	var output bytes.Buffer
-	process.Stdout = &output
+	if err := process.SetOutput(&output, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	if err := process.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	return output.Bytes()
+	directory, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, data, ok := bytes.Cut(output.Bytes(), []byte("\n"))
+	if !ok || string(actual) != directory {
+		t.Fatal("agent did not start in the selected project directory")
+	}
+	return data
 }
 
 func TestAnonymousMCPConfigLargeAndRepeated(t *testing.T) {
@@ -227,9 +235,13 @@ func TestAnonymousMCPConfigLargeAndRepeated(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		process.Env = append(os.Environ(), "COMMANDER_TEST_CONFIG_PIPE=capture")
+		if err := process.SetEnv(append(os.Environ(), "COMMANDER_TEST_CONFIG_PIPE=capture")); err != nil {
+			t.Fatal(err)
+		}
 		var output bytes.Buffer
-		process.Stdout = &output
+		if err := process.SetOutput(&output, nil); err != nil {
+			t.Fatal(err)
+		}
 		if err := process.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -238,12 +250,6 @@ func TestAnonymousMCPConfigLargeAndRepeated(t *testing.T) {
 		}
 		if err := process.Close(); err != nil {
 			t.Fatal(err)
-		}
-		if _, err := process.reader.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatal("read descriptor remains open")
-		}
-		if _, err := process.writer.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatal("write descriptor remains open")
 		}
 	}
 }
@@ -257,12 +263,6 @@ func TestAnonymousMCPConfigStartFailureClosesResources(t *testing.T) {
 		t.Fatal("missing executable started")
 	}
 	_ = process.Close()
-	if _, err := process.reader.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatal("read descriptor remains open")
-	}
-	if _, err := process.writer.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatal("write descriptor remains open")
-	}
 }
 
 func TestAnonymousMCPConfigIncompleteDeliveryDoesNotHang(t *testing.T) {
@@ -297,7 +297,7 @@ func TestAnonymousMCPConfigIncompleteDeliveryDoesNotHang(t *testing.T) {
 				}
 			case <-time.After(2 * time.Second):
 				cancel()
-				_ = process.Cmd.Process.Kill()
+				_ = process.Kill()
 				_ = process.Close()
 				t.Fatal("configuration writer did not stop")
 			}

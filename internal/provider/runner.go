@@ -418,8 +418,14 @@ func agentCommand(ctx context.Context, j job, _ string) (*agentProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Dir = j.Worker.Path
-	cmd.Stdin = strings.NewReader(j.Worker.Task)
+	if err := cmd.SetDirectory(j.Worker.Path); err != nil {
+		_ = cmd.Close()
+		return nil, err
+	}
+	if err := cmd.SetInputBytes([]byte(j.Worker.Task)); err != nil {
+		_ = cmd.Close()
+		return nil, err
+	}
 	return cmd, nil
 }
 

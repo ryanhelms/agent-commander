@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
-	"strings"
 	"time"
 
 	"agentcommander/internal/service"
@@ -122,14 +120,19 @@ func runManagedTurn(ctx context.Context, j job, dir string, a *api, s *screen, p
 		return "failed", err
 	}
 	defer cmd.Close()
+	flag := "--session-id"
 	if resume {
-		cmd.Args = append(cmd.Args, "--resume", sessionID)
-	} else {
-		cmd.Args = append(cmd.Args, "--session-id", sessionID)
+		flag = "--resume"
 	}
-	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.SetArguments(append(cmd.Arguments(), flag, sessionID)); err != nil {
+		return "failed", err
+	}
+	if err := cmd.SetInputBytes([]byte(prompt)); err != nil {
+		return "failed", err
+	}
+	if err := cmd.InterruptOnCancel(); err != nil {
+		return "failed", err
+	}
 	finished := make(chan error, 1)
 	go func() {
 		if j.Worker.Reattach != nil {
