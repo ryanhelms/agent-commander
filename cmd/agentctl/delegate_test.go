@@ -16,6 +16,7 @@ import (
 
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/service"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestDelegateCLI(t *testing.T) {
@@ -91,7 +92,7 @@ func TestDelegateCLIRetry(t *testing.T) {
 	if os.Getenv("AGENT_COMMANDER_TEST_INTEGRATION") != "1" {
 		t.Skip("set AGENT_COMMANDER_TEST_INTEGRATION=1 for the Unix socket integration")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	dir, err := os.MkdirTemp("/tmp", "ac-delegate-")
 	if err != nil {
@@ -201,11 +202,60 @@ func TestDelegateCLIRetry(t *testing.T) {
 	if len(launched) != 0 {
 		t.Fatal("managed retry launched a second worker")
 	}
+	// The real MCP adapter and registered CLI share the same actor and retry
+	// receipt, even though their established empty-option wire forms differ.
+	mcpCommand := exec.CommandContext(ctx, executable, "-test.run=^TestMCPSubprocess$")
+	mcpCommand.Env = append(os.Environ(), "AGENT_COMMANDER_TEST_MCP_CHILD=1", "AGENT_COMMANDER_HOME="+dir,
+		"AGENT_COMMANDER_SOCKET="+socket, "AGENT_COMMANDER_TOKEN="+coordinator.Token,
+		"AGENT_COMMANDER_RUN_ID="+runInfo.ID, "AGENT_COMMANDER_WORKER_ID="+coordinator.ID, "AGENT_COMMANDER_ROLE=worker")
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "delegate-parity", Version: "1"}, nil)
+	mcpSession, err := mcpClient.Connect(ctx, &mcp.CommandTransport{Command: mcpCommand}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mcpSession.Close()
+	mcpArgs := map[string]string{"name": "reader", "task": "Keep $HOME and\n`quotes`", "client": "codex", "host": "localhost", "kind": "review", "idempotency_key": "same-request"}
+	mcpResult, err := callMCP(ctx, mcpSession, "commander_delegate", mcpArgs)
+	var mcpWorker service.Worker
+	if err != nil || json.Unmarshal(mcpResult, &mcpWorker) != nil || mcpWorker.ID != managedWorker.ID {
+		t.Fatalf("MCP did not recover the CLI receipt: %s (%v)", mcpResult, err)
+	}
+	mcpArgs["task"] = "changed"
+	if result, err := callMCP(ctx, mcpSession, "commander_delegate", mcpArgs); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("MCP changed retry did not conflict: %s (%v)", result, err)
+	}
+	foreignParent := append([]string(nil), args...)
+	foreignParent[len(foreignParent)-4] = worker.ID
+	if output, err := invoke(coordinator.Token, foreignParent); err == nil || !strings.Contains(string(output), "403") {
+		t.Fatalf("managed CLI accepted another parent: %s (%v)", output, err)
+	}
+	defaultArgs := []string{"delegate", "--idempotency-key", "defaults", runInfo.ID, coordinator.ID, "defaults", "check defaults"}
+	defaultResult, err := invoke(coordinator.Token, defaultArgs)
+	var defaultWorker service.Worker
+	if err != nil || json.Unmarshal(defaultResult, &defaultWorker) != nil || defaultWorker.ID == "" {
+		t.Fatalf("CLI default delegation: %s (%v)", defaultResult, err)
+	}
+	select {
+	case spec := <-launched:
+		if spec.ID != defaultWorker.ID || spec.Client != "claude" || spec.Host != "localhost" {
+			t.Fatalf("default delegation changed effective launch: %+v", spec)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defaultMCP, err := callMCP(ctx, mcpSession, "commander_delegate", map[string]string{"name": "defaults", "task": "check defaults", "idempotency_key": "defaults"})
+	var defaultMCPWorker service.Worker
+	if err != nil || json.Unmarshal(defaultMCP, &defaultMCPWorker) != nil || defaultMCPWorker.ID != defaultWorker.ID {
+		t.Fatalf("MCP default retry did not recover CLI receipt: %s (%v)", defaultMCP, err)
+	}
+	if len(launched) != 0 {
+		t.Fatal("cross-adapter retry or denied request launched another worker")
+	}
 	state, err := api.Do(ctx, "GET", "/v1/runs/"+runInfo.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(state, &runInfo); err != nil || len(runInfo.Workers) != 3 {
+	if err := json.Unmarshal(state, &runInfo); err != nil || len(runInfo.Workers) != 4 {
 		t.Fatalf("unexpected run state after retry: %s (%v)", state, err)
 	}
 }

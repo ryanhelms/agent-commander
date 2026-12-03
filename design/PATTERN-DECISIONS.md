@@ -89,6 +89,47 @@ An explicit catalog refresh writes its verified candidate to the same local pin 
 | **Terminal display and input** · AppKit terminal integration | Use a GoF Adapter between the selected terminal engine and the cockpit. It consumes terminal bytes, dimensions, and lifecycle updates, and exposes input intent to the API client. Share one adapter and screen model per bound pane in the cockpit process. Give each wall, focused or PiP projection its own view. At most one projection per pane accepts keyboard input. A native input router checks the pane binding, actual first responder and confirmed lease generation before it emits the intent. The service and executing host reject stale generations. | Start with one concrete adapter and test feed. Introduce a renderer-selection Strategy only if a second engine must ship. | A full-screen TUI, Unicode, resize, paste, and disconnect recovery render correctly. A passive tile never sends input or unexpectedly resizes the operator’s attached terminal. M1–M3. |
 | **Desktop, CLI, and MCP operations** · Go API and thin frontends | The versioned API is a GoF Facade over runs, conversations, hosts, and Git operations. Each frontend adapts its input to the same contract. Use GoF Command semantics for mutations that need a target, precondition, recorded outcome, or retry. An EIP Messaging Gateway applies specifically where domain code needs to hide a messaging interface, such as a durable inbox. [Messaging Gateway](https://www.enterpriseintegrationpatterns.com/patterns/messaging/MessagingGateway.html) | Ordinary typed functions serve queries and simple updates. Add an operation handler when its lifecycle needs one. Go structs and functions can express these collaborations. | The same scoped mutation through MCP and CLI receives the same acceptance, refusal, or continuation. Closing the desktop leaves service-owned work running. M2, M4, M6. |
 
+The `commander.operations` system owner declares the `operations.entries`
+contribution point for versioned operation descriptions. It uses the existing
+schema-checked contribution registry instead of a second registry. Descriptors
+are metadata and neither select executable handlers nor grant authorization.
+The input, result and error schemas and authority, retry and progress fields
+provide the basis for future CLI and MCP bindings. Those bindings and parity
+checks remain to be implemented. For delegation, tests now exercise the real
+MCP handler with its advertised options, check the registered route's admission
+class and validate an actual worker receipt. Agents uses one request adapter
+for the CLI and managed MCP, preserving their existing omitted and empty option
+encodings and leaving caller binding and admission to the service. Tests check
+cross-client retry receipts. The MCP `kind` enum and broader parity gaps remain;
+these focused checks do not establish full parity.
+[Operation point](../internal/service/operation_points.go)
+· [Registry tests](../internal/service/operation_points_test.go)
+· [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
+· [Shared adapter](../internal/agentsoperations/delegate.go)
+
+The Agents delegation CLI derives its registered string flags from the same
+versioned descriptor contributed by Agents. Discovery inspects that parser,
+and the inventory records its option mappings and parser defaults. The service
+still applies effective launch defaults and authorizes each request. Other CLI
+parsers, result and error schemas, and dynamic contributions remain unresolved.
+[Descriptor](../internal/agentsoperations/delegate_descriptor.go) · [CLI](../cmd/agentctl/agents_commands.go)
+
+An in-process operation binding view joins a validated description to the
+route registered by its owning system feature at the same call that installs
+the handler. It omits incompatible or missing bindings; the route's existing
+admission and handler retain authority. Third-party descriptions remain
+metadata until a separate binding to the admitted, project-scoped plugin host
+exists. No generic operation dispatch or external catalog is implied.
+[Binding](../internal/service/operation_bindings.go) ·
+[Binding tests](../internal/service/operation_bindings_test.go)
+
+The managed MCP delegation tool uses an Agents-owned typed adapter to build
+the existing delegation request. Its managed connection supplies the run and
+parent; the same local API client carries its credential, and the registered
+route still enforces authorization, launch admission and retry receipts. The
+adapter is fixed to this operation and is not registry-driven dispatch. CLI
+and third-party adapters remain separate work. [Adapter](../internal/agentsoperations/delegate.go)
+
 ## Host, provider, and worker boundaries
 
 The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.
