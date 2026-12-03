@@ -48,6 +48,19 @@ func New(ctx context.Context, executable string, data []byte, maxBytes int, args
 	if err != nil {
 		return nil, errors.New("cannot create anonymous configuration")
 	}
+	// Go raises SIGPIPE on a broken write through an os.File created as fd 1
+	// or 2. Closed standard descriptors can be reused by Pipe, so refuse that
+	// case without changing the process-wide signal disposition.
+	raw, err := writer.SyscallConn()
+	unsafeWriter := true
+	if err == nil {
+		err = raw.Control(func(fd uintptr) { unsafeWriter = fd == 1 || fd == 2 })
+	}
+	if err != nil || unsafeWriter {
+		_ = reader.Close()
+		_ = writer.Close()
+		return nil, errors.New("cannot create anonymous configuration")
+	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.ExtraFiles = []*os.File{reader}
 	return &Command{cmd: cmd, reader: reader, writer: writer, data: append([]byte(nil), data...)}, nil

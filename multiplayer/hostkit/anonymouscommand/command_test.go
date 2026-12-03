@@ -40,6 +40,78 @@ func TestCommandHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+// Isolate closed standard descriptors and a possible SIGPIPE from the main
+// test process. A regression closes the pipe reader before a synthetic write.
+func TestCommandDeliveryWithClosedStandardDescriptors(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("anonymous descriptors are unsupported")
+	}
+	if mode := os.Getenv("COMMANDER_TEST_CLOSED_STDIO"); mode != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		warmRead, warmWrite, err := os.Pipe()
+		if err != nil || warmRead.Close() != nil || warmWrite.Close() != nil {
+			os.Exit(71)
+		}
+		var wantFD uintptr
+		switch mode {
+		case "stdout":
+			wantFD = 1
+			if os.Stdin.Close() != nil || os.Stdout.Close() != nil {
+				os.Exit(71)
+			}
+		case "stderr":
+			wantFD = 2
+			if os.Stdout.Close() != nil || os.Stderr.Close() != nil {
+				os.Exit(71)
+			}
+		default:
+			os.Exit(79)
+		}
+		cmd, err := New(ctx, os.Args[0], bytes.Repeat([]byte{'x'}, 1<<20), 1<<20, "-test.run=^TestCommandHelper$")
+		if err != nil {
+			if cmd != nil || err.Error() != "cannot create anonymous configuration" {
+				os.Exit(75)
+			}
+			// Both rejected descriptors must have been released.
+			reader, writer, pipeErr := os.Pipe()
+			if pipeErr != nil {
+				os.Exit(76)
+			}
+			raw, rawErr := writer.SyscallConn()
+			var reopened uintptr
+			if rawErr != nil || raw.Control(func(value uintptr) { reopened = value }) != nil || reopened != wantFD {
+				os.Exit(77)
+			}
+			if reader.Close() != nil || writer.Close() != nil {
+				os.Exit(78)
+			}
+			os.Exit(0)
+		}
+		raw, err := cmd.writer.SyscallConn()
+		var fd uintptr
+		if err != nil || raw.Control(func(value uintptr) { fd = value }) != nil || fd != wantFD {
+			os.Exit(72)
+		}
+		if cmd.reader.Close() != nil {
+			os.Exit(73)
+		}
+		_, _ = cmd.writer.Write([]byte("x"))
+		os.Exit(74)
+	}
+	for _, mode := range []string{"stdout", "stderr"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCommandDeliveryWithClosedStandardDescriptors$")
+			child.Env = append(os.Environ(), "COMMANDER_TEST_CLOSED_STDIO="+mode)
+			if output, err := child.CombinedOutput(); err != nil {
+				t.Fatalf("closed-descriptor subprocess failed: %v: %s", err, output)
+			}
+		})
+	}
+}
+
 func helper(t *testing.T, ctx context.Context, mode string, data []byte) *Command {
 	t.Helper()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
