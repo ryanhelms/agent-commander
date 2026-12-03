@@ -37,12 +37,12 @@ type pairedLegacySource interface {
 // StageLegacyServiceWorkspaceState stores both source documents in a single
 // non-authoritative protected record. Existing legacy writers are not fenced;
 // a failure after the write can leave the stage present.
-func StageLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stateDir string) (LegacyStatePairStatus, error) {
+func StageLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stateDir string) (result LegacyStatePairStatus, resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return LegacyStatePairStatus{}, err
 	}
-	defer source.Close()
+	defer closeLegacyPair(&result, &resultErr, source)
 	status, err := stageLegacyStatePair(target, source)
 	if err != nil {
 		return LegacyStatePairStatus{}, err
@@ -58,12 +58,12 @@ func StageLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stateD
 
 // InspectLegacyServiceWorkspaceState compares the protected bytes to the two
 // current sources. It does not make them current authority or fence writers.
-func InspectLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stateDir string) (LegacyStatePairStatus, error) {
+func InspectLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stateDir string) (result LegacyStatePairStatus, resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return LegacyStatePairStatus{}, err
 	}
-	defer source.Close()
+	defer closeLegacyPair(&result, &resultErr, source)
 	status, err := inspectLegacyStatePair(target, source)
 	if err != nil {
 		return LegacyStatePairStatus{}, err
@@ -78,8 +78,9 @@ func InspectLegacyServiceWorkspaceState(target *privatestore.InstanceStore, stat
 }
 
 // RecoverLegacyServiceWorkspaceStateStage recovers only the independently
-// authorized exact pending transaction for this paired staging record.
-func RecoverLegacyServiceWorkspaceStateStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) (LegacyStatePairStatus, error) {
+// authorized exact pending transaction for this paired staging record. A
+// source-close failure can be returned after recovery has completed.
+func RecoverLegacyServiceWorkspaceStateStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) (result LegacyStatePairStatus, resultErr error) {
 	if target == nil || expected.Record != pairedStateMigrationRecord {
 		return LegacyStatePairStatus{}, privatestore.ErrTransactionIdentityMismatch
 	}
@@ -90,7 +91,7 @@ func RecoverLegacyServiceWorkspaceStateStage(target *privatestore.InstanceStore,
 	if err != nil {
 		return LegacyStatePairStatus{}, err
 	}
-	defer source.Close()
+	defer closeLegacyPair(&result, &resultErr, source)
 	if err := target.CheckLegacyDirectoryForRecovery(source, expected); err != nil {
 		return LegacyStatePairStatus{}, err
 	}

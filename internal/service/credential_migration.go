@@ -44,18 +44,41 @@ type credentialLegacySource interface {
 	ReadEntry(string, int64) ([]byte, bool, error)
 }
 
+// Keep a sole error unchanged, while retaining both independent failures.
+func joinLegacyClose(cause, closeErr error) error {
+	if closeErr == nil {
+		return cause
+	}
+	if cause == nil {
+		return closeErr
+	}
+	return errors.Join(cause, closeErr)
+}
+
+func closeLegacySource(result *error, source io.Closer) {
+	*result = joinLegacyClose(*result, source.Close())
+}
+
+func closeLegacyPair(status *LegacyStatePairStatus, result *error, source io.Closer) {
+	closeLegacySource(result, source)
+	if *result != nil {
+		*status = LegacyStatePairStatus{}
+	}
+}
+
 // StageLegacyWorkerCredentials copies the legacy worker token digests and
 // retry receipts into one protected record. It does not alter the legacy
 // source or make the copy authoritative. Existing readers and writers are
 // not fenced. The caller must quiesce them and revalidate before cutover.
 // A matching existing stage is an idempotent success. A changed source or an
 // uncertain write requires explicit reconciliation, never legacy fallback.
-func StageLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir string) error {
+// A source-close failure can be returned after a stage was written.
+func StageLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := stageLegacyCredentials(target, source); err != nil {
 		return err
 	}
@@ -65,12 +88,12 @@ func StageLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir s
 // InspectLegacyWorkerCredentials compares the protected stage with the
 // credential fields in the current source. It does not check unrelated state
 // changes, fence writers or establish authority.
-func InspectLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir string) error {
+func InspectLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := inspectLegacyCredentials(target, source); err != nil {
 		return err
 	}
@@ -82,8 +105,9 @@ func InspectLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir
 // from the held legacy source; the store verifies its authenticated replacement
 // MAC before writing or confirming an already-written record. A changed
 // source or any mismatch requires explicit reconciliation. Recovery does not
-// make the stage authoritative.
-func RecoverLegacyWorkerCredentialStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) error {
+// make the stage authoritative. A source-close failure can be returned after
+// recovery has completed, so an error does not imply rollback.
+func RecoverLegacyWorkerCredentialStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) (resultErr error) {
 	if target == nil || expected.Record != credentialMigrationRecord {
 		return privatestore.ErrTransactionIdentityMismatch
 	}
@@ -94,7 +118,7 @@ func RecoverLegacyWorkerCredentialStage(target *privatestore.InstanceStore, stat
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := target.CheckLegacyDirectoryForRecovery(source, expected); err != nil {
 		return err
 	}
@@ -131,7 +155,7 @@ func recoverCredentialStage(target *privatestore.InstanceStore, stateDir string,
 	return target.CheckLegacyDirectory(source)
 }
 
-func openCredentialSource(target *privatestore.InstanceStore, stateDir string) (*privatestore.LegacyDirectory, error) {
+func openCredentialSource(target *privatestore.InstanceStore, stateDir string) (result *privatestore.LegacyDirectory, resultErr error) {
 	if target == nil {
 		return nil, errors.New("instance store is required")
 	}
@@ -142,10 +166,16 @@ func openCredentialSource(target *privatestore.InstanceStore, stateDir string) (
 	if err != nil {
 		return nil, err
 	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			resultErr = joinLegacyClose(resultErr, source.Close())
+		}
+	}()
 	if err := target.CheckLegacyDirectory(source); err != nil {
-		source.Close()
 		return nil, err
 	}
+	transferred = true
 	return source, nil
 }
 

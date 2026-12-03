@@ -23,12 +23,12 @@ var (
 // StageLegacyServiceState preserves one bounded legacy core snapshot in the
 // enrolled protected store. It neither fences existing writers nor makes the
 // copy authoritative. A failure after the write can leave a staged record.
-func StageLegacyServiceState(target *privatestore.InstanceStore, stateDir string) error {
+func StageLegacyServiceState(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := stageLegacyServiceState(target, source); err != nil {
 		return err
 	}
@@ -40,12 +40,12 @@ func StageLegacyServiceState(target *privatestore.InstanceStore, stateDir string
 
 // InspectLegacyServiceState compares exact source and staged bytes. It is not
 // a writer fence or a decision to adopt the snapshot.
-func InspectLegacyServiceState(target *privatestore.InstanceStore, stateDir string) error {
+func InspectLegacyServiceState(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	source, err := openCredentialSource(target, stateDir)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := inspectLegacyServiceState(target, source); err != nil {
 		return err
 	}
@@ -56,8 +56,9 @@ func InspectLegacyServiceState(target *privatestore.InstanceStore, stateDir stri
 }
 
 // RecoverLegacyServiceStateStage recovers only an independently authorized
-// pending operation for this record. It does not authorize future use.
-func RecoverLegacyServiceStateStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) error {
+// pending operation for this record. It does not authorize future use. A
+// source-close failure can be returned after recovery has completed.
+func RecoverLegacyServiceStateStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) (resultErr error) {
 	if target == nil || expected.Record != serviceStateMigrationRecord {
 		return privatestore.ErrTransactionIdentityMismatch
 	}
@@ -68,7 +69,7 @@ func RecoverLegacyServiceStateStage(target *privatestore.InstanceStore, stateDir
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := target.CheckLegacyDirectoryForRecovery(source, expected); err != nil {
 		return err
 	}
