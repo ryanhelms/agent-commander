@@ -18,15 +18,19 @@ import (
 func TestVerifiedOperationBindingUsesRegisteredHandler(t *testing.T) {
 	f := newFixture(t)
 	bindings, problems := OperationBindings(f.api)
-	if len(problems) != 0 || len(bindings) != 1 {
+	if len(problems) != 0 {
 		t.Fatalf("operation discovery: %+v; problems %v", bindings, problems)
 	}
-	if b := bindings[0]; b.Owner != agentsPluginID || b.OwnerVersion != buildinfo.Current() ||
-		b.Operation.ID != "commander.agents.delegate" || b.Operation.Version != 1 || b.Route != "POST /v1/runs/{run}/workers" {
+	index := slices.IndexFunc(bindings, func(b OperationBinding) bool { return b.Operation.ID == "commander.agents.delegate" })
+	if index < 0 {
+		t.Fatal("delegate operation binding missing")
+	}
+	if b := bindings[index]; b.Owner != agentsPluginID || b.OwnerVersion != buildinfo.Current() ||
+		b.Operation.Version != 1 || b.Route != "POST /v1/runs/{run}/workers" {
 		t.Fatalf("unexpected operation binding: %+v", b)
 	}
 	if routes := Routes(f.api); !slices.ContainsFunc(routes, func(r Route) bool {
-		return r.Pattern == bindings[0].Route && slices.Equal(r.Classes, []AuthClass{ClassOwner, ClassWorker}) && r.Worker == WorkerSelf
+		return r.Pattern == bindings[index].Route && slices.Equal(r.Classes, []AuthClass{ClassOwner, ClassWorker}) && r.Worker == WorkerSelf
 	}) {
 		t.Fatal("verified operation does not preserve the registered route and admission")
 	}
@@ -86,7 +90,10 @@ func TestThirdPartyOperationIsMetadataOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	bindings, problems := OperationBindings(f.api)
-	if len(bindings) != 1 || bindings[0].Owner != agentsPluginID || len(problems[owner.ID]) != 1 ||
+	if !slices.ContainsFunc(bindings, func(b OperationBinding) bool {
+		return b.Operation.ID == "commander.agents.delegate" && b.Owner == agentsPluginID
+	}) ||
+		slices.ContainsFunc(bindings, func(b OperationBinding) bool { return b.Owner == owner.ID }) || len(problems[owner.ID]) != 1 ||
 		!strings.Contains(problems[owner.ID][0], "third-party binding is not supported") {
 		t.Fatalf("third-party metadata was executable or not reported: %+v; %v", bindings, problems)
 	}

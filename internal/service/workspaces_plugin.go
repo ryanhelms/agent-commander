@@ -8,7 +8,10 @@ import (
 	"regexp"
 	"strings"
 
+	"agentcommander/internal/buildinfo"
+	"agentcommander/internal/contributions"
 	"agentcommander/internal/pluginstate"
+	"agentcommander/internal/workspaceoperations"
 	pluginapi "agentcommander/plugin-api"
 )
 
@@ -116,12 +119,13 @@ func (s *service) ensurePersonalWorkspace() *LocalWorkspace {
 	return state.Personal
 }
 
-func (s *service) registerWorkspaceRoutes(mux *routeMux) {
+func (s *service) registerWorkspaceRoutes(mux *routeMux, operations *operationRoutes) {
 	mux.handle("GET /v1/workspaces", ownerOnly, s.handle(s.listLocalWorkspaces))
-	mux.handle("GET /v1/workspaces/{workspace}/roots/{host}", ownerOnly, s.handle(s.workspaceRoot))
-	mux.handle("POST /v1/workspaces/{workspace}/roots/{host}", ownerOnly, s.handle(s.setWorkspaceRoot))
-	mux.handle("GET /v1/projects/{project}/roots/{host}", ownerOnly, s.handle(s.projectRoot))
-	mux.handle("POST /v1/projects/{project}/roots/{host}", ownerOnly, s.handle(s.setProjectRoot))
+	owner := contributions.Owner{ID: workspacesPluginID, Version: buildinfo.Current(), System: true}
+	operations.handle(mux, owner, workspaceoperations.WorkspaceRootGetID, workspaceoperations.RootVersion, workspaceoperations.WorkspaceRootGetRoute, ownerOnly, s.handle(s.workspaceRoot))
+	operations.handle(mux, owner, workspaceoperations.WorkspaceRootSetID, workspaceoperations.RootVersion, workspaceoperations.WorkspaceRootSetRoute, ownerOnly, s.handle(s.setWorkspaceRoot))
+	operations.handle(mux, owner, workspaceoperations.ProjectRootGetID, workspaceoperations.RootVersion, workspaceoperations.ProjectRootGetRoute, ownerOnly, s.handle(s.projectRoot))
+	operations.handle(mux, owner, workspaceoperations.ProjectRootSetID, workspaceoperations.RootVersion, workspaceoperations.ProjectRootSetRoute, ownerOnly, s.handle(s.setProjectRoot))
 }
 
 func (s *service) listLocalWorkspaces(_ *http.Request, _ string) (outcome, error) {

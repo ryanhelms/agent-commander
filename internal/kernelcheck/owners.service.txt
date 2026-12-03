@@ -55,6 +55,9 @@ plugin-api/*.go                             kernel      # the contract ("Contrac
 internal/authorization/*.go                kernel      # generic authorization contract
 internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
 internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
+internal/workspaceoperations/*.go          workspaces  # workspace operation adapters
+cmd/agentctl/working_roots_commands.go     workspaces  # working root CLI adapter
+cmd/agentctl/workspaces_commands.go        workspaces  # workspace CLI
 internal/contributions/*.go                 kernel      # the registry
 internal/events/*.go                        kernel      # the event bus
 internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
@@ -126,6 +129,7 @@ internal/service/network_plugin.go          network     # the Network plugin's r
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
 internal/service/workspaces_plugin.go       workspaces  # local workspace state and routes
+internal/service/workspaces_operations.go   workspaces  # workspace operation contributions
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/operation_points.go         operations  # shared operation contribution point
