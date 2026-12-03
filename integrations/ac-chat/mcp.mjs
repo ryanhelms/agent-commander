@@ -733,7 +733,9 @@ async function call(name, input) {
     };
   }
   if (name === 'ac_chat_managed_inbox') return pageIncoming(await daemon('inbox-managed', args));
-  if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
+  if (!binding) {
+    throw new Error('Connect this chat with ac_chat_connect_managed to reuse an existing AC Chat pairing. Use ac_chat_setup only to set up an interactive inbox.');
+  }
   if (name === 'ac_chat_wait') return waitForChat(args, binding);
   if (name === 'ac_chat_history' || name === 'ac_chat_sent') {
     const sent = name === 'ac_chat_sent';
