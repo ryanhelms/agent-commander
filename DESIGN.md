@@ -4,7 +4,7 @@ This is the visual language for every Agent Commander surface: the main window, 
 
 The tray proves the language. The main window adopts it. Every console is drawn by the Pretty view, which has its own approved rules in [Pretty transcript](#pretty-transcript); the language applies to everything around it. The Console and Terminal views are removed (issue #371).
 
-A third theme, `quiet`, is approved but not built: see [Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built). It departs from several rules here on purpose. Until it is built, and afterwards for the Console and Black glass themes, the rules in this document apply as written.
+A third theme, `quiet`, is approved. Its foundations and the main window's frame (mode rail, sidebar, page header and tabs) are built and it can be chosen in Preferences; its other surfaces are not restyled yet: see [Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built). It departs from several rules here on purpose. Until it is built, and afterwards for the Console and Black glass themes, the rules in this document apply as written.
 
 Sources of truth in code:
 
@@ -31,9 +31,9 @@ Sources of truth in code:
 | Third-party places (Plugins mode) | `PluginPlacePage.swift`, with the ordering rule in `ShellContributions.swift` and the page router in `ShellPages.swift` |
 | AC Chat inbox (the rail's Inbox mode; sample data in design previews only) | `InboxSystemPlugin.swift`, `ChatInboxModel.swift`, `ChatInboxPage.swift`, `ChatInboxPreview.swift`; the launch and the states to review are in `design/demos/ac-chat-inbox/README.md` |
 
-The app has two built-in themes. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. Both are contributions of the Appearance system plugin, compiled in, so they draw with the service stopped. A third-party plugin contributes a theme as a token file with the same roles; the app reads it from the contribution mirror, whose cache keeps it drawing offline. A fill role that a built-in theme holds as one colour draws a third-party gradient's first stop. The choice is made in Settings and kept under `appearance.theme` as the theme's ID. While the chosen theme is not registered, the app draws Console and leaves the stored choice alone, so the theme returns with its plugin. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in both themes. A third theme, `quiet`, is approved and not yet built; Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
+The app has three built-in themes. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. **Quiet** holds the foundations and the main-window frame of the approved [Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built) and is opt-in. All three are contributions of the Appearance system plugin, compiled in, so they draw with the service stopped. A third-party plugin contributes a theme as a token file with the roles of the plugin token contract; the app reads it from the contribution mirror, whose cache keeps it drawing offline. Two roles are newer than that contract, `tertiary` and the status dot's size: a third-party theme draws its own `secondary` as `tertiary` and a 6 pt dot until the contract carries them. The main window's frame is newer too (the `shell` roles and the readout, tab and crumb forms): a third-party theme draws the frame from the roles it has, as it did before those roles existed. A fill role that a built-in theme holds as one colour draws a third-party gradient's first stop. The choice is made in Settings and kept under `appearance.theme` as the theme's ID. While the chosen theme is not registered, the app draws Console and leaves the stored choice alone, so the theme returns with its plugin. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in every theme. Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built)).
 
-The tray's components follow the same rule (see "Tray roles" below). Whatever the main window composes from them (a hosted composer, the dock's holder row, the remote worker zoom and group, an inspector's organism) takes the window's theme. The menu bar tray itself sets the console theme at its root (`MultiplayerPanel(model:theme:)`), so it looks the same whichever theme the window uses.
+The tray's components follow the same rule (see "Tray roles" below). Whatever the main window composes from them (a hosted composer, the dock's holder row, the remote worker zoom and group, an inspector's organism) takes the window's theme. The menu bar tray itself sets the console theme at its root (`MultiplayerPanel(model:theme:)`), and applies Quiet typography when the chosen appearance is Quiet. It retains the Console tray grid, surfaces and status marks.
 | Remote band (increment 6) | `MultiplayerRemote.swift` |
 | Tailnet band (Add server) | `MultiplayerTailnet.swift` |
 | Relays nearby and the join checklist | `MultiplayerDiscovery.swift`, `MultiplayerDiscoveryViews.swift` |
@@ -43,7 +43,7 @@ The tray's components follow the same rule (see "Tray roles" below). Whatever th
 
 ## 1. Direction
 
-An operations console for an agent network. These seven rules describe the Console theme and bind everything built today. The approved `quiet` theme relaxes rules 1 and 2 on the surfaces it names, and keeps rules 3 to 7 ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
+An operations console for an agent network. These seven rules describe the Console theme and bind everything built today. The approved `quiet` theme relaxes rules 1 and 2 on the surfaces it names, and keeps rules 3 to 7 ([Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built)).
 
 1. **Hard lines.** Hairline grids and rules divide space. No corner is rounder than 2 pt. No soft cards, no large radii, no drop shadows, no glass.
 2. **Data is monospaced.** Prose uses the system face. Anything that is data, a state, a count, a label or an action is monospaced.
@@ -68,6 +68,7 @@ Dark by default. The web surface (the Remote page) also has a light theme throug
 | `border` | `#383B44` | Control and chip outlines |
 | `foreground` | `#F5F5F9` | Primary ink |
 | `secondary` (`.inkSecondary`) | `#B7BAC6` | Labels, metadata, section headings |
+| `tertiary` | `#7E818C` | The quietest ink that is still read: crumbs, group names, quiet counts. No Console or Black glass component draws it yet. Increase Contrast draws it as `secondary` |
 | `focus` | `#B5D6FF` | Primary action fill, focus edge, selection marker, tool lines |
 | `working` | `#A8E0C0` | Online, success, pinned or verified, live |
 | `attention` | `#F1C587` | Waiting, busy, hot counts, status lines |
@@ -360,7 +361,7 @@ A prototype for design approval (issue #400). It is reached from the rail's Inbo
 
 | Component | What it is |
 |---|---|
-| Band tabs | A workspace's bands (Board, Combined view, Integration, Claims) as joined cells on the well, each with its count in its tone. One band shows at a time, so each fits the window. The chosen cell is on `panel` with the 2 pt `focus` lower edge, like a tab. Each cell's figure is the figure its band's heading shows: Board counts every card, done ones too. Where a band lists more rows than its figure counts, the heading gives the figure first and then the rows listed: Integration counts the branches still waiting, and its heading reads "Merge queue 2 queued of 4" once some have merged or failed. |
+| Band tabs | A workspace's bands (Board, Combined view, Integration, Claims) as joined cells on the well, each with its count in its tone. One band shows at a time, so each fits the window. The chosen cell is on `panel` with the 2 pt `focus` lower edge, like a tab. They are the page's tabs (`ShellTabBar`); a theme whose `style.tabForm` is `underline` (Quiet) draws them as words on one hairline with the 2 pt `focus` marker under the chosen one. Each cell's figure is the figure its band's heading shows: Board counts every card, done ones too. Where a band lists more rows than its figure counts, the heading gives the figure first and then the rows listed: Integration counts the branches still waiting, and its heading reads "Merge queue 2 queued of 4" once some have merged or failed. |
 | Facts line | Labelled values on one line under the telemetry strip: the label in `label`, the value in `data`. A workspace's repository, base, how it lands and its group. |
 | Board columns | Open, Claimed and Done side by side on one panel, divided by hairlines. Each column's heading is its state as a lamp and a word, then its count, on the header fill. A column is 168 pt at least. An empty column says so in `sub`. |
 | Board card | Square, on the `well` with a hairline edge and no shadow. A 2 pt leading rule takes the state's tone (`border` while open). The title is in `name` on up to three lines and opens the card. A claimed card carries a holder badge. An open card offers Claim; a card you hold offers Complete… as its primary. The open card is filled `selection` with the `focus` rule. A refused claim says why under the title in `failure`, and the card shows who holds it. The refusal names the holder, the agent and the claim from the relay's own fields ("sam holds it with the agent sam-codex, under the card claim Fuzz the lease parser."), and that claim's row is marked in Claims. What a claim said ("Nobody else can take it while you hold it.") shows only while the card is claimed; a Done card carries no note. |
@@ -682,7 +683,7 @@ Plugin platform items 6.10 and 6.13. The wall tiles, work lists and PiP rows fol
 | Toolbar readouts (`ContributedToolbarReadouts`) | `toolbar.readouts`: up to three cells in a readout strip of their own, before the window's readouts, each the existing readout cell (label over figure). A cell with a target opens that place. Offline, the figure reads "Offline". |
 | Plugin actions in a menu (`ContributedActionItems`) | `context.actions`: one native menu item per action, "Title (Plugin name)", after the menu's own items. Offered in the run's actions menu, a worker's actions menu, a place row's context menu (the plugin's own places only) and, in Pretty, the context menu of a result of the plugin's own tool. |
 | Link sheet (`ContributedLinkSheet`) | A 440 pt sheet for an `agentcommander://plugin/…` link: "Open this link?" in `title`, one sentence naming what would open and the plugin, three facts (Plugin, Shows, Sends the plugin), a `sub` line saying nothing has been opened or sent, then Not now (Escape) and Open (Return). A link no enabled plugin handles says so and has Close alone. |
-| Search panel (`ContributedSearchPanel`) | Not placed in the window yet. A provider menu, a search field and Search; one `sub` line saying which plugin the search is sent to; results as rows (title in `name`, detail in `sub`, chevron). |
+| Search panel (`ContributedSearchPanel`) | Not placed in the window yet. A provider menu, a search field and Search; one `sub` line saying which plugin the search is sent to; results as rows (title in `name`, detail in `sub`, chevron). Each row is one native button laid over its words; the row with the keyboard takes the selected fill. Down from the field moves the keyboard to the first result, whether or not the system's keyboard navigation is on; with no results, or while an input method is composing, the field keeps the key. Up and Down move between results, and Up from the first returns to the field. Space or Return opens the result. Escape closes the panel and returns the keyboard to Search workspace. The Search workspace button keeps its look and its click; one native view laid over it is its Tab stop in both keyboard navigation modes and its accessibility button, with the system focus ring in the control's shape. |
 | Setup steps (`ContributedOnboardingList`) | Not placed in the window yet. One row per `onboarding.steps` entry: a check in `working` when its completion source says done, else an empty circle; title in `name`, detail in `sub`, "Done" or "To do" in `state`. |
 
 Rules:
@@ -1121,28 +1122,93 @@ A failure keeps the failure renderer, a refused call keeps the blocked line, and
 
 A message goes out as the developer's text, then each attachment under a line "[Title, added from the plugin Name]". Nothing reaches the agent before Send, and nothing reaches a plugin before the developer chooses a source or a command.
 
-### Quiet theme, "Two speeds" (approved target, not yet built)
+### Quiet theme, "Two speeds" (approved target, foundations built)
 
-Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). Nothing is in `tokens.json` or Swift. It is a third theme, working name `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today. The values below are proposed, and the contrast of the new inks is not measured: measure it in step 1 and adjust before building views.
+Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). It is a third theme, `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today.
 
-**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set.
+**Built (rollout steps 1 and 2, issue #390).** The theme's foundations are in `tokens.json` and `ThemeTokens.swift`, and the Appearance system plugin contributes it, so a person can choose it in Preferences. Choosing it changes the roles every themed component reads: inks, the lifted content surface, corners, the type scale and the status mark. Step 2 adds the main window's frame: the mode rail, the sidebar's rows and groups, the page header with its readouts, and tabs. Step 3 adds a page's regions: data tables, the board, row panels such as claims, and the lists and details of the Hosts, Harnesses and setup Hosts pages. The wall, PiP and tray keep the layout Console gives them until steps 4 to 6. Console and Black glass draw as before.
+
+**The frame's roles.** The frame reads one role group, `shell`, and three `style` forms. No view asks which theme is active. Console and Black glass hold in these roles the values the frame already drew with, so their frame is unchanged; `ThemeContributionsTests` checks that.
+
+| Role | Draws | `quiet` | Console |
+|---|---|---|---|
+| `shell.navigationFill`, `navigationRule` | The docked navigation and the rule between it, the rail's list and the canvas | `window`, no rule | `well`, one hairline |
+| `shell.canvasRadius` | The content surface's top-leading corner | 12 pt | 0 |
+| `shell.railCell`, `railCellRadius`, `railCellFill`, `railSelectedFill` | A mode cell, its corner, its resting fill and the selected mode's wash | 28 pt, 8 pt, white 4%, `focus` 16% | 32 pt, 2 pt, none, `selection` |
+| `shell.rowSelectedFill`, `rowMarker`, `rowSelectedEdge` | The selected place row | White 7%, no marker, no outline | `selection`, the 2 pt `focus` leading marker |
+| `shell.groupRule`, `groupGap`, `groupType`, `groupInk` | Between two groups, and a group's name | 12 pt of space; system 12 medium in `tertiary` | A hairline; `heading` in `secondary` |
+| `shell.countType`, `countInk`, `countFill` | A place's count and a tab's count | Mono 12 in `tertiary`, no fill | `label` in `foreground` on `hair` |
+| `shell.crumbType`, `crumbInk`, `style.crumbCase` | A page's crumb | System 12 in `tertiary`, sentence case with "›" between the parts | `label`, as the page wrote it |
+| `style.readoutForm` | The figures under a page header | `line`: figure in `figure`, then its label in `body` and `secondary`; no well, cells or rules. A line that runs out of width starts another | `cells` |
+| `style.tabForm` | A page's tabs (`ShellTabBar`) | `underline`: words in `body` on one hairline, counts in the count role, 2 pt `focus` under the chosen one | `cells` |
+
+- **Selection.** A row or cell says where it is: on a page, in the navigation, or in the mode rail (`ShellSelectable.Place`). Navigation rows and mode cells read the `shell` roles. A row on a page reads the `page` roles; see "The page's roles" below.
+- **Rail size and density.** The rail stays 48 pt wide and the context list 196 pt. The cell is the theme's; the compact density holds any theme's cell to 28 pt, so Quiet's cell is 28 pt at both densities. Rows stay 28 pt (`space.rowIcon`) and take the compact trim as before.
+- **Crumb wording.** Sentence case rewrites only a part written in capitals ("WORKSPACE / NEEDS YOU" reads "Workspace › Needs you"); short forms such as MCP and SSH stay in capitals. A part with a lower-case letter is a name and is kept. A page that has its crumb's parts apart hands them over (`PageHeader(crumbs:)`), and they are shown exactly as named: a plugin, an owner or "AC Chat" is never recased. A name that reaches the header already in capitals inside one kicker string (a workspace's server) cannot be told from a label and is sentence-cased.
+- **Toolbar readouts stay cells** in every theme: each is a control with its own target. Only the strip under a page header takes the line form.
+- **Increase Contrast.** A group, count or crumb ink rises with the quiet ink it holds (`tertiary` to `secondary`, `secondary` to `strongSecondary`). The selected navigation row and mode cell, which have no outline in `quiet`, get a `strongBorder` outline.
+- **Not in this step.** The toolbar title, the sidebar footer's hairline and the Preferences layout thumbnails are unchanged.
+
+**The page's roles (step 3).** A page's regions read `page` and the `style` forms `labelCase` and `factsForm`. No view asks which theme is active. A table, board, panel of rows, or list and detail uses `themeRegion` and takes `ThemeRegionRule` between its heading, body and foot.
+
+| Role | Draws | `quiet` | Console |
+|---|---|---|---|
+| `page.regionEdge` | The outline round a region | None: the region is open on the content surface, with no fill, outline or shadow | `hair`, on the `panel` fill |
+| `page.regionRule` | The rule under a region's heading and over its foot, between two facts in a line, and under a band of an inspector's form | None; the space stays | One hairline |
+| `page.footFill` | The band at a region's foot that holds its note and its one action | None | `well` |
+| `page.headerInk`, `style.labelCase` | A table's column names; a column's or a fact's label | `tertiary`, in `label` (system 12 medium); the first letter is a capital ("Your access") | `secondary`, as the page wrote it ("your access") |
+| `page.rowSelectedFill`, `rowMarker`, `rowSelectedEdge` | The selected row of a table, tree or list | White 7% with the 2 pt `focus` leading marker; no outline | `selection` with the 2 pt `focus` marker |
+| `page.cardRadius`, `cardFill`, `cardSelectedFill` | A board card: its corner, its fill, and its fill while open | 8 pt, white 4%, white 9% | 2 pt, `well`, `selection` |
+| `page.nameType` | A person's or a worker's name in a table cell (`ShellCellName`) | `name`: system 13 medium | `data`: mono 11 medium |
+
+- **What stays in every theme.** Columns and their widths, the row height, the hairline between rows and between the board's columns, each row's verbs and inline confirm, the board card's hairline edge and its 2 pt leading rule (its state, or `focus` while open), field boxes, the secret field, state labels, confirm wells, `Callout` and alert boxes, and the terminal well of the harness sheet.
+- **Names and values.** A name is in `name` or `body` (the system face in `quiet`); a value a person would copy is in `data` or `mono`. This comes from the type roles. The one exception is a person's or a worker's name in a table cell: the member and worker of the combined view, a person cell, who ran a request in History, and a handle found in the directory. Console draws these in `data`, so they read `page.nameType`, which holds `name` in `quiet` and `data` in Console and Black glass. Where the theme holds `data`, each of these cells except the worker's name keeps the fixed-width digits it had as a figure cell (`keepsFigureDigits`); the worker's name never had them, and `quiet` draws digits as `name` does elsewhere. Branches, claims, commands, counts and times stay in `data`.
+- **Selection on a page.** The wash alone is about 1.2:1 against the content surface, so the selected row keeps the 2 pt `focus` marker, which is above 9:1. The navigation's selected row has no marker because it sits on the darker window beside the canvas; a table row has neighbours on the same surface above and below it.
+- **Ink on a selected row or open card.** `tertiary` is about 4.2:1 on a selected wash over the content surface, so nothing inside a selectable table row, claim row or board card is drawn in `tertiary`: their quietest ink is `secondary`, about 5.8:1 on the row wash and above 5:1 on the open card. `tertiary` on a page is for column names and crumbs, which are never on a wash.
+- **Forms.** In an inspector on a page (`NetworkInspector`, the Harnesses detail) each band is a heading and its labelled lines (`ThemeSummaryLine`: the label in `sub`, the value in `name` or mono). `ThemeBand` knows it is inside a page's region (`\.isInPageRegion`) and takes `page.regionRule` under it; in the tray every theme keeps the band's hairline. A host's facts stay a line of labelled values without the rules between them.
+- **Increase Contrast.** Column names rise with the quiet ink they hold (`tertiary` to `secondary`). An open region gets no outline; its row rules rise to `strongBorder` as every hairline does.
+- **Workspace facts.** In Quiet, `style.factsForm` draws one wrapping text element, "`ryanhelms/relay` on `main`, lands by merge queue. Group Relay crew, owned by you." Repository and branch use `data` in foreground ink, and the other words use `body` in secondary ink. Incomplete workspace records and themes with the default facts form draw the labelled values.
+- **Other page regions.** `SelectionCard` (a harness or host row, a choice card) keeps the surface roles, so a selected harness row in `quiet` is the wash, the marker and a `border` outline. Preferences, Plugins, AC Chat, MQTT and delegation still draw their regions as panels (`themePanel`). `surface.quietInk` holds `tertiary` in `quiet` and is drawn in AC Chat and delegation rows. Check it on their selected rows when those pages are restyled.
+
+| Foundation | State |
+|---|---|
+| Colour roles, including `tertiary` in all three themes | Built. `tertiary` is `#8C8F9A` in `quiet`, measured; see below |
+| Type scale, in sentence case with no tracking | Built on the existing type roles. The 14 pt transcript is not a theme role: Pretty reads no theme |
+| Corners: 12 pt tile and panel, 7 pt control, 5 pt chip | Built on the existing radius roles. The 13 pt bubble is Pretty's own; the 8 pt rail cell and board card are below |
+| Status mark: a 7 pt dot plus the word in `body` | Built: `style.statusMark` `dot`, `space.statusDot` 7, `type.state` 13 regular. `ThemeStatus` reads the dot's size from the theme; Console and Black glass hold 6, the size it drew before |
+| Increase Contrast | `tertiary` rises to `secondary`; `secondary` and the outlines rise as in every theme |
+| Corners: 8 pt mode-rail cell and board card | Built: `shell.railCellRadius` (step 2) and `page.cardRadius` (step 3) |
+| Mode rail, sidebar, page header, tabs | Built (step 2) on the `shell` roles and the `readoutForm`, `tabForm` and `crumbCase` forms; see "The frame's roles" above |
+| Tables, board, claims, Hosts, Harnesses, setup Hosts | Built (step 3) on the `page` roles and the `labelCase` and `factsForm` forms. See "The page's roles" above |
+| Needs You and Review details | The list uses page regions. Review bars and decision controls use the page band roles. The agent consoles retain their production styling |
+| Harness terminal well | Withdrawn by the approved rollout |
+| Tray type | The tray root uses Quiet type roles when Quiet is selected, on the existing Console grid and colors |
+| Third-party themes | `tertiary`, `space.statusDot`, the `shell` and `page` groups, the three frame forms, `labelCase` and `factsForm` are not in `plugin-api/theme-tokens.schema.json`. `tokens.json` holds them under `themes.stagedRoles`. A third-party theme draws its own `secondary` as `tertiary`, a 6 pt dot, and the frame it drew before the roles existed: Console's for an opaque window, Black glass's for a glass one, from its own roles (`Theme.Shell.contract`). Its pages are drawn as before too, from its own panel, footer, selection and tile roles (`Theme.Page.contract`), with labels as written, facts as labelled values and a table's names in its own `data`. Adding them to the schema is a contract change for the service and its generator |
+
+**Measured contrast (WCAG 2, `ThemeTests`).** The proposed `tertiary`, `#7E818C`, is about 4.3:1 on the content surface, so `quiet` holds `#8C8F9A`: about 5.2:1 on the content surface and 4.6:1 on a selected row's wash over the window. On a selected wash over the content surface it is about 4.2:1, so a selected row or card there takes `secondary`; "The page's roles" above records how step 3 settled it. Console and Black glass keep `#7E818C`, about 4.7:1 on `panel`. On the lightest stop of Black glass's panel gradient (`#1A1B22`) it is about 4.4:1; check it when a Black glass surface first draws `tertiary`. Every other reading ink is above 4.5:1 on its theme's `window`, `panel` and `well`.
+
+**Measured on the frame's washes (`ThemeTests.frameInksReachContrastOnTheirWashes`).** Each ink the frame draws on a selection, hover or cell wash is measured on that wash over the navigation's ground. In `quiet`: a count in `tertiary` is about 5.6:1 on the navigation, 5.0:1 on a row under the pointer and 4.6:1 on the selected row; a group's name is the same ink on the navigation. A row's title is `secondary` at rest and `foreground` when selected, both above 7:1. A mode's symbol is not text and needs 3:1: `foreground` on the selected mode's `focus` wash is about 10:1 and `secondary` on a resting cell about 7:1. The crumb and a tab's count are `tertiary` on the content surface, about 5.2:1. The same test holds Console and Black glass to the same floors on their own selection fills.
+
+The rest of this section is the approved target. Values marked proposed are as approved; where a built value differs, the table above gives it.
+
+**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set. Agent consoles retain their production styling.
 
 | Speed | Surfaces | Treatment |
 |---|---|---|
-| Reading | Transcripts (wall tile body, focused worker, PiP), Needs-you requests, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
-| Scanning | Data tables, the board, claims, the wall grid, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
+| Reading | Needs-you requests and other review details, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
+| Scanning | Data tables, the board, claims, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
 
 **Foundations (proposed).**
 
 | Token | `quiet` value |
 |---|---|
-| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12, transcript 14. Words are in sentence case: no uppercase, no tracking |
-| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table); 12.5 in the harness sheet's terminal well |
+| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12. Words are in sentence case: no uppercase, no tracking |
+| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table) |
 | Colour | `window` `#16171B`, content surface (`panel`) `#1D1E23`, `well` `#101114`, `foreground` `#ECEDF1`, `secondary` `#A6A9B4`, `hair` white at 8%. `focus`, `working`, `attention` and `failure` are unchanged. `live` `#D67B6A` |
-| `tertiary` (new role, all three themes) | `#7E818C` in `quiet`: crumbs, group names, quiet counts. Console and Black glass need a value for it in step 1 |
-| Corners | 12 pt tile and panel, 7 pt control, 5 pt chip, 13 pt bubble, 8 pt mode-rail cell and board card |
+| `tertiary` (new role, all three themes) | Proposed `#7E818C` in `quiet`; built as `#8C8F9A` after measuring. Crumbs, group names, quiet counts. Console and Black glass hold `#7E818C` |
+| Corners | 12 pt panel, 7 pt control, 5 pt chip, 8 pt mode-rail cell and board card |
 | Spacing | The existing scale (4, 8, 12, 16, 24, 32). Page gutter 24, row padding 9 |
-| Dividers | A hairline between table rows, under a tab bar and round a wall tile. None round regions |
+| Dividers | A hairline between table rows and under a tab bar. No outline around reading regions |
 | Status lamp | A 7 pt dot plus the word in `body`. Chips are in secondary ink; colour is reserved for state. The spinner is unchanged |
 | Motion | Durations unchanged. A disclosure chevron turns 90° in `fast`. Only the spinner, the working mark, the shimmer and a countdown move by themselves |
 
@@ -1155,9 +1221,9 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Page header | Sentence-case crumb in `tertiary`; 20 pt title; the readout is figures in a line, without cells; facts read as one sentence with mono values | The same figures and their tones |
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
-| Coordinator wall | Tiles on the content surface, 12 pt corners, one hairline edge. Header: name, harness chip, lamp and word. Body: the Pretty transcript. Footer: the ownership line | Group nesting, tile controls, the attention edge |
-| Focused worker | Transcript column as wide as the console (changed on 2026-11-29 from 760 pt; see Pretty transcript, Width); status line, request form and message box as in the Pretty section | Mode switch, source inspector, record fields |
-| PiP | The same parts at 11.5 pt: latest group, every failure of the current turn, request block, live line | Exact conversation height, arrival motion, attention edge |
+| Coordinator wall, worker tiles and group zoom | None | Production frames, transcript, group nesting, tile controls, ownership and attention cues |
+| Focused worker | None | Production Pretty console, its full-width column and existing insets, source inspector and record fields |
+| PiP | None | Production Pretty console, conversation height, arrival motion and attention edge |
 | Needs-you | Each item is the request block; queue order as a quiet count | Routing by exact request ID, keyboard next and previous |
 | Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well | Field boxes, the secret field, state labels, confirm wells |
 | Network and Teams pages | As the tables and page header above; board cards get 8 pt corners and keep the 2 pt state rule | Badges, claims, holder cues, inline confirms |
@@ -1167,18 +1233,18 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Not copied.** Anthropic's typeface, the Claude mark, their spinner glyph and their window layout. Orange is not a brand accent: `harness.claude` stays as the Claude harness's identity only. The target is the reading quality, drawn with the system face and this app's inks.
 
-**The terminal well.** The Console and Terminal views are removed (issue #371), so the only terminal left is the harness sheet's, where a sign-in or install runs. Its output is the harness's own and cannot be re-laid out. This approval covers that well and its frame: mono 12.5, more padding, the `quiet` `well` ground and default ink, and the 16 ANSI colours matched to the theme. Two things are unverified in the pinned SwiftTerm: setting the ANSI palette, and setting line height. Check both in step 5; drop whichever is unsupported.
+**The terminal well.** The harness session sheet shows setup, sign-in and install output at the same size and padding, with the same ground, default ink and ANSI colours in every theme. Agent consoles use Pretty (issue #371).
 
-**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles. `quiet` changes the frame round it: the tile and the ground. The column fills the console, as in every theme. Open question, to settle before step 4: Pretty says `body` (13 pt) and "no new colours", while `quiet` proposes a 14 pt transcript on a lifted ground. Until the user decides, build Pretty at 13 pt with its own inks, and check those inks on `#1D1E23`.
+**The Pretty transcript under `quiet`.** Pretty keeps its own `Palette`, `Term` and `PrettyMetrics` roles in all three themes. The agent console keeps its production frame and insets, and the Pretty column fills the available width.
 
-**Rollout.** Each step compares captures with the demo images, and Console and Black glass must come out unchanged.
+**Rollout.** Each step compares captures with the demo images. Console and Black glass keep their existing appearance. In Quiet, compare the production wall, group zoom, focused worker and PiP with their Console counterparts.
 
-1. Add the third theme to the Appearance system plugin with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme. No view changes. Check: `ThemeTests`.
-2. Main-window frame: mode rail, sidebar, page header, tabs.
-3. Data tables, board, claims, Hosts, Harnesses, setup forms.
-4. Wall tile, focused worker frame, PiP, Needs-you, together with the Pretty transcript work. Check against the approved wall and PiP screenshots.
-5. The harness sheet's terminal well: size, padding, ground, ANSI colours if supported. Check by reading a real harness sign-in in it.
-6. Tray: the type change only.
+1. **Done (issue #390).** Add the third theme to the Appearance system plugin with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme: none does; views switch only on a theme's `style` roles. No view changes. Check: `ThemeTests`.
+2. **Verified (issue #390).** Main-window frame: mode rail, sidebar, page header, tabs. Draw them with `SHELL_RENDER_DIR` (`ShellRenderTests`) and compare Quiet with the mockup, and Console and Black glass with their stored captures.
+3. **Built with focused tests and captures (issue #390).** Data tables, board, claims, Hosts, Harnesses, setup forms. Draw the Network and Teams pages (`NetworkRenderTests`, `TeamsRenderTests`) in Quiet and compare them with the mockup, and Console and Black glass with their stored captures. `ThemeTests` needs the `page` group: in Swift it is the optional `Theme.pageRoles`, read through `Theme.page`.
+4. Needs You list and Review detail use the page region roles. The signed preview verified Beside and Full, with exact keyboard return. Compare the wall, group zoom, focused worker and PiP with the production Console captures.
+5. The approved Phase 5 scope preserves the existing terminal well for setup, installation and sign-in.
+6. Tray: Quiet typography on the existing tray grid. The signed isolated tray stage shows the type at the actual tray width.
 7. The user decides the default theme. Update this document to describe it and keep Console selectable.
 
 ## 4. Layout patterns

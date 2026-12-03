@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/provider"
 	"agentcommander/internal/service"
@@ -179,13 +180,56 @@ var integrateCommand = command{
 	},
 }
 
-func delegateCall(args []string) (apiCall, error) {
-	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
+func delegateFlagSet(name string) (*flag.FlagSet, map[string]*string, error) {
+	specs, err := agentsoperations.DelegateOptions(agentsoperations.DelegateDescriptor())
+	if err != nil {
+		return nil, nil, err
+	}
+	options := flag.NewFlagSet(name, flag.ContinueOnError)
 	options.SetOutput(io.Discard)
-	client := options.String("client", "", "")
-	host := options.String("host", "", "")
-	kind := options.String("kind", "", "")
-	key := options.String("idempotency-key", "", "")
+	values := make(map[string]*string, len(specs))
+	for _, spec := range specs {
+		values[spec.Field] = options.String(spec.Name, spec.Default, "")
+	}
+	return options, values, nil
+}
+
+func delegateOptionDiscovery() ([]commandOption, error) {
+	specs, err := agentsoperations.DelegateOptions(agentsoperations.DelegateDescriptor())
+	if err != nil {
+		return nil, err
+	}
+	options, _, err := delegateFlagSet("delegate")
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]agentsoperations.DelegateOption, len(specs))
+	for _, spec := range specs {
+		byName[spec.Name] = spec
+	}
+	result := make([]commandOption, 0, len(specs))
+	options.VisitAll(func(f *flag.Flag) {
+		spec, ok := byName[f.Name]
+		getter, isGetter := f.Value.(flag.Getter)
+		if !ok || !isGetter || f.DefValue != spec.Default {
+			return
+		}
+		if _, isString := getter.Get().(string); !isString {
+			return
+		}
+		result = append(result, commandOption{Field: spec.Field, Name: f.Name, Type: "string", Default: f.DefValue})
+	})
+	if len(result) != len(specs) {
+		return nil, errors.New("delegation flags differ from descriptor")
+	}
+	return result, nil
+}
+
+func delegateCall(args []string) (apiCall, error) {
+	options, values, err := delegateFlagSet(args[0])
+	if err != nil {
+		return apiCall{}, err
+	}
 	if err := options.Parse(args[1:]); err != nil {
 		return apiCall{}, errInvalidArgs
 	}
@@ -197,40 +241,30 @@ func delegateCall(args []string) (apiCall, error) {
 	if len(positional) < 5 {
 		return apiCall{}, errInvalidArgs
 	}
-	input := map[string]string{"parent_id": positional[2], "name": positional[3], "task": strings.Join(positional[4:], " ")}
-	if *client != "" {
-		input["client"] = *client
-	}
-	if *host != "" {
-		input["host"] = *host
-	}
-	if *kind != "" {
-		input["kind"] = *kind
-	}
-	if *key != "" {
-		input["idempotency_key"] = *key
-	}
-	if args[0] == "delegate-coding" {
-		if *kind != "" && *kind != "coding" {
+	input := agentsoperations.DelegateCLIInput(positional[3], strings.Join(positional[4:], " "), values)
+	if args[0] == agentsoperations.DelegateCodingCLIName {
+		if input.Kind != "" && input.Kind != "coding" {
 			return apiCall{}, errors.New("delegate-coding requires kind coding")
 		}
-		input["kind"] = "coding"
+		input.Kind = "coding"
 	}
-	return apiCall{method: "POST", path: "/v1/runs/" + id + "/workers", input: input}, nil
+	return apiCall{method: "POST", path: "/v1/runs/" + id + "/workers", input: agentsoperations.DelegateCLIRequest(positional[2], input)}, nil
 }
 
 var delegateCommand = command{
-	name: "delegate",
+	name: agentsoperations.DelegateCLIName,
 	usage: `  agentctl delegate [--client ID] [--host HOST] [--kind KIND] [--idempotency-key KEY] RUN PARENT NAME TASK
                                          Create a worker under PARENT`,
-	call: delegateCall,
+	call:    delegateCall,
+	options: delegateOptionDiscovery,
 }
 
 var delegateCodingCommand = command{
-	name: "delegate-coding",
+	name: agentsoperations.DelegateCodingCLIName,
 	usage: `  agentctl delegate-coding [--client ID] [--host HOST] [--kind coding] [--idempotency-key KEY] RUN PARENT NAME TASK
                                          Create an isolated coding worker`,
-	call: delegateCall,
+	call:    delegateCall,
+	options: delegateOptionDiscovery,
 }
 
 var sessionCommand = command{

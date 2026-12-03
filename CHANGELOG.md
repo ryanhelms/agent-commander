@@ -11,8 +11,10 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Managed workers can inspect and wait for run status with `agentctl status`.
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
 - Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
+- Managed coordinators can list shared workspaces and their cards with `agentctl network-board-list`.
 - Managed workers can list tools offered for their current frontend follow-up with `agentctl frontend-tools`.
 - Managed coordinators can list contacts and their shared resources with `agentctl network-online`.
+- Managed coordinators can retrieve network operation receipts with `agentctl network-receipt`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
@@ -40,6 +42,10 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- Managed MCP network submissions retain the precision and spelling of numbers in payloads. An earlier submission ID may conflict if the stored intent used a rounded or differently formatted number; inspect its existing receipt before taking further action.
+
+- Workspace search moves focus to the first result when you press Down, so you can open it with Return.
+- Remote thread reads and comments report unconfirmed or unsuccessful delivery instead of an empty success.
 - `agentctl` preserves large JSON numbers when displaying API responses.
 - Stopped worker credentials can no longer send, interrupt, stop, answer or reconcile replies on behalf of child workers.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.

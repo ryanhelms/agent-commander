@@ -493,7 +493,7 @@ struct PluginRemotePagesPage: View {
 
     private var list: some View {
         WorkspacePage {
-            PageHeader(kicker: (crumbs + [model.source.shownOwner]).map { $0.uppercased() }.joined(separator: " / "),
+            PageHeader(crumbs: crumbs + [model.source.shownOwner],
                        title: "Plugin pages", subtitle: Self.subtitle(model.source)) {
                 Button { Task { await model.readList() } } label: { Label("Read again", systemImage: "arrow.clockwise") }
                     .buttonStyle(ThemeButtonStyle())

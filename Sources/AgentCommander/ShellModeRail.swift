@@ -28,7 +28,7 @@ struct ShellModeRail: View {
         HStack(spacing: 0) {
             rail(modes)
             if showsContext {
-                ThemeRule(vertical: true)
+                if theme.shell.navigationRule > 0 { ThemeRule(vertical: true) }
                 context(selected)
             }
         }
@@ -103,7 +103,7 @@ struct ShellModeTitle: View {
             if let hot = item?.hotCount, hot > 0 { ShellCount(text: "\(hot)", isHot: true) }
         }
         .padding(.horizontal, Space.s + 1)
-        .frame(minHeight: layout.density.railCell)
+        .frame(minHeight: layout.density.railCell(in: theme))
         .padding(.bottom, Space.s)
     }
 }

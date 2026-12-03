@@ -13,6 +13,7 @@ import (
 	"agentcommander/internal/notices"
 	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/toolregistry"
+	pluginapi "agentcommander/plugin-api"
 )
 
 // The service's composition root: the one place that names the Go halves of
@@ -59,9 +60,10 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	bus := s.eventBus()
 	s.mu.Unlock()
 	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
+	operations := &operationRoutes{}
 	noticeSources := notices.Reader{catalogNoticeSource(), notices.PluginSource()}
 	(&noticeRoutes{stateDir: stateDir, bus: bus, sources: noticeSources}).register(mux)
-	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
+	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions, operations)
 	pluginRoutes.register(mux)
 	s.registerHookRoutes(mux)
 	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
@@ -73,11 +75,26 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	if source.Plugins != nil {
 		go s.watchTools(source.Plugins.Done())
 	}
-	return mux, nil
+	return &operationHandler{routeMux: mux, operations: operations, contributions: pluginRoutes.contributions}, nil
 }
 
 func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus) *pluginRoutes {
-	return bindPluginRoutes(stateDir, binding, sync, bus, harnessContributionProblems)
+	return bindPluginRoutes(stateDir, binding, sync, bus, systemContributionProblems)
+}
+
+// systemContributionProblems combines each feature's diagnostics without
+// modifying its returned map or discarding another feature's problems.
+func systemContributionProblems(snapshot pluginapi.ContributionSnapshot) map[string][]string {
+	problems := map[string][]string{}
+	for _, check := range []func(pluginapi.ContributionSnapshot) map[string][]string{
+		harnessContributionProblems,
+		operationContributionProblems,
+	} {
+		for owner, list := range check(snapshot) {
+			problems[owner] = append(problems[owner], list...)
+		}
+	}
+	return problems
 }
 
 // registerBuiltInState runs before state.json is read.
@@ -104,9 +121,9 @@ func (s *service) resumeSystemPlugins() {
 }
 
 // registerSystemPluginRoutes adds each system plugin's routes to the mux.
-func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry) {
+func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry, operations *operationRoutes) {
 	s.registerHarnessRoutes(mux, stateDir, launcher, registry)
-	s.registerAgentRoutes(mux)
+	s.registerAgentRoutes(mux, operations)
 	s.registerNetworkRoutes(mux)
 	s.registerTeamRoutes(mux)
 	s.registerHostRoutes(mux)
@@ -121,6 +138,7 @@ func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, lau
 func registerSystemPluginPoints(registry *contributions.Registry) error {
 	var failed []error
 	for _, register := range []func(*contributions.Registry) error{
+		registerOperationPoints,
 		registerHarnessesPlugin,
 		registerAgentsPoints,
 		registerNeedsYouPoints,

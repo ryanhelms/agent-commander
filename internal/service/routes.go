@@ -212,14 +212,18 @@ func admit(auth routeAuth, forwarded, credential, hostedClient, device bool) err
 // Routes lists the routes registered on a handler that New returned, in
 // registration order. It returns nil for any other handler.
 func Routes(h http.Handler) []Route {
-	if m, ok := h.(*routeMux); ok {
-		routes := slices.Clone(m.routes)
-		for i := range routes {
-			routes[i].Classes = slices.Clone(routes[i].Classes)
-		}
-		return routes
+	if m, ok := h.(interface{ registeredRoutes() []Route }); ok {
+		return m.registeredRoutes()
 	}
 	return nil
+}
+
+func (m *routeMux) registeredRoutes() []Route {
+	routes := slices.Clone(m.routes)
+	for i := range routes {
+		routes[i].Classes = slices.Clone(routes[i].Classes)
+	}
+	return routes
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

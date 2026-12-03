@@ -8,19 +8,13 @@ import (
 	"os"
 
 	"agentcommander/internal/agents"
+	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/needsyou"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type delegate struct {
-	Name   string `json:"name"`
-	Task   string `json:"task"`
-	Client string `json:"client,omitempty" jsonschema:"choose an available client for this worker; omit to inherit the run's client"`
-	Host   string `json:"host,omitempty" jsonschema:"configured SSH host alias; omit for this Mac"`
-	Kind   string `json:"kind,omitempty" jsonschema:"research, review, or coding; coding uses an isolated Git worktree"`
-	Key    string `json:"idempotency_key,omitempty" jsonschema:"reuse this key when retrying the same delegation"`
-}
+type delegate = agentsoperations.DelegateInput
 type ask struct {
 	Question string `json:"question"`
 	Key      string `json:"idempotency_key,omitempty" jsonschema:"reuse this key when retrying the same question"`
@@ -119,8 +113,8 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 
 // registerCoreTools contributes the operations shared by all managed roles.
 func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, actor string, persistentWait bool) {
-	register(s, "commander_delegate", "Launch a managed worker under your assignment in this run.", func(ctx context.Context, in delegate) (json.RawMessage, error) {
-		return c.Do(ctx, "POST", runPath+"/workers", map[string]string{"parent_id": actor, "name": in.Name, "task": in.Task, "client": in.Client, "host": in.Host, "kind": in.Kind, "idempotency_key": in.Key})
+	register(s, agentsoperations.DelegateMCPName, agentsoperations.DelegateMCPDescription, func(ctx context.Context, in delegate) (json.RawMessage, error) {
+		return agentsoperations.Delegate(ctx, c, runPath, actor, in)
 	})
 	register(s, "commander_ask", "Ask for a developer decision or action you need. Do not use this for progress updates or to wait for a peer. Use commander_wait for the answer.", func(ctx context.Context, in ask) (json.RawMessage, error) {
 		return c.Do(ctx, "POST", workerPath+"/questions", in)

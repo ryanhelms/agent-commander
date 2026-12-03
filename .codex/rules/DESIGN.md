@@ -18,4 +18,4 @@ Use keyboard navigation, screenshots, and the macOS accessibility tree for acces
 
 Pretty is the only console view, on the wall, the focused worker, the coordinator, the PiP and the queue inspector. The Console and Terminal views and the standalone terminal window are removed (issue #371); do not bring them back or add a view picker. Draw every console through `ConsoleHost`, and register a view only in `ConsoleViews` (`ConsoleViews.swift`) when a plan describes it.
 
-Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for the transcript, its empty states and the title-bar menu. The harness sign-in and install sheet keeps its terminal well; limit changes to it to those in the [Quiet theme section](../../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built).
+Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for the transcript, its empty states and the title-bar menu. The harness sign-in and install sheet keeps its terminal well; limit changes to it to those in the [Quiet theme section](../../DESIGN.md#quiet-theme-two-speeds-approved-target-foundations-built).

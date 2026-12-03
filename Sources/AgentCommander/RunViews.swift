@@ -263,6 +263,10 @@ struct NewRunView: View {
     @State private var busy = false
     @State private var message: String?
     @FocusState private var focus: Field?
+    @Environment(\.theme) private var theme
+
+    /// An open page region puts the setup and its preview on the same reading surface.
+    private var hasOpenRegions: Bool { theme.page.regionEdge.opacity == 0 }
 
     init(connection: ServiceConnection.State, draft: NewRunDraft, projectName: String?,
          capabilities: RunSetupCapabilities = RunSetupCapabilities(),
@@ -380,13 +384,18 @@ struct NewRunView: View {
         return "Choose the project directory and describe the task for the coordinator."
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Kicker(text: projectName.map { "\($0) / Runs" } ?? "Runs")
-            Text("Start a coordinator run").font(TypeRole.pageTitle).tracking(-1.1)
-                .foregroundStyle(Palette.foreground).accessibilityAddTraits(.isHeader)
-            Text(headerText)
-                .font(TypeRole.body).foregroundStyle(.inkSecondary)
+    @ViewBuilder private var header: some View {
+        if hasOpenRegions {
+            PageHeader(crumbs: projectName.map { [$0, "Runs"] } ?? ["Runs"],
+                       title: "Start a coordinator run", subtitle: headerText) {}
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Kicker(text: projectName.map { "\($0) / Runs" } ?? "Runs")
+                Text("Start a coordinator run").font(TypeRole.pageTitle).tracking(-1.1)
+                    .foregroundStyle(Palette.foreground).accessibilityAddTraits(.isHeader)
+                Text(headerText)
+                    .font(TypeRole.body).foregroundStyle(.inkSecondary)
+            }
         }
     }
 
@@ -503,8 +512,23 @@ struct NewRunView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text).font(TypeRole.section).tracking(-0.4).foregroundStyle(Palette.foreground)
-            .accessibilityAddTraits(.isHeader)
+        sectionText(text).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func sectionText(_ text: String) -> some View {
+        if hasOpenRegions {
+            Text(text).themeType(theme.pageType.sectionTitle).foregroundStyle(.theme(\.color.foreground))
+        } else {
+            Text(text).font(TypeRole.section).tracking(-0.4).foregroundStyle(Palette.foreground)
+        }
+    }
+
+    @ViewBuilder private func previewLabel(_ label: String) -> some View {
+        if theme.style.labelCase == .sentence {
+            Text(label).themeType(theme.type.label).foregroundStyle(.theme(\.color.secondary))
+        } else {
+            Kicker(text: label)
+        }
     }
 
     /// The run's directory, in one of three forms.
@@ -567,6 +591,23 @@ struct NewRunView: View {
     }
 
     private var aside: some View {
+        previewRegion
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Run preview")
+    }
+
+    @ViewBuilder private var previewRegion: some View {
+        if hasOpenRegions {
+            preview.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            preview
+                .padding(.horizontal, 25).padding(.vertical, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panelSurface()
+        }
+    }
+
+    private var preview: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.triangle.branch")
@@ -576,9 +617,8 @@ struct NewRunView: View {
                     .overlay { RoundedRectangle(cornerRadius: Radius.avatar).strokeBorder(.inkHairline) }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Kicker(text: "Run preview")
-                    Text(previewTitle).font(TypeRole.section).tracking(-0.4)
-                        .foregroundStyle(Palette.foreground).lineLimit(2)
+                    previewLabel("Run preview")
+                    sectionText(previewTitle).lineLimit(2)
                 }
             }
             // Section rhythm from the concept card: 33 pt row pitch, 59 pt host pitch, and wider
@@ -590,7 +630,7 @@ struct NewRunView: View {
                 }
             }
             Hairline().padding(.top, 26).padding(.bottom, 25)
-            Kicker(text: "Host availability")
+            previewLabel("Host availability")
             VStack(spacing: 21) {
                 localHostRow
                 ForEach(capabilities.remoteHosts) { host in
@@ -602,7 +642,7 @@ struct NewRunView: View {
             if let delegation = capabilities.delegation {
                 let shape = RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
                 Hairline().padding(.top, 24).padding(.bottom, 25)
-                Kicker(text: "Delegation")
+                previewLabel("Delegation")
                 HStack(alignment: .top, spacing: 11) {
                     Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Palette.working).padding(.top, 2)
@@ -624,11 +664,6 @@ struct NewRunView: View {
                     .padding(.top, 22)
             }
         }
-        .padding(.horizontal, 25).padding(.vertical, 28)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panelSurface()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Run preview")
     }
 
     private var localHostRow: some View {

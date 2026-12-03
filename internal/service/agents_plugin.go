@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 
+	"agentcommander/internal/buildinfo"
+	"agentcommander/internal/contributions"
 	"agentcommander/internal/toolregistry"
 )
 
@@ -183,7 +185,7 @@ func (s *service) resumeAgentStops() {
 
 // registerAgentRoutes adds the Agents system plugin's routes to the service
 // mux, each with the auth class and body limit it had in the API core.
-func (s *service) registerAgentRoutes(mux *routeMux) {
+func (s *service) registerAgentRoutes(mux *routeMux, operations *operationRoutes) {
 	mux.handle("GET /v1/ag-ui/events", ownerOnly, s.streamConsole)
 	mux.handle("POST /v1/ag-ui/workers/{worker}/run", ownerOnly, s.streamWorkerRun)
 	mux.handle("GET /v1/ag-ui/workers/{worker}/operations/{operation}", ownerOnly, s.observeWorkerRun)
@@ -213,7 +215,6 @@ func (s *service) registerAgentRoutes(mux *routeMux) {
 		"GET /v1/runs":                    {ownerOrWorker(WorkerProject), s.listRuns},
 		"POST /v1/runs":                   {ownerOnly, s.createRun},
 		"GET /v1/runs/{run}":              {ownerOrWorker(WorkerProject), s.getRun},
-		"POST /v1/runs/{run}/workers":     {ownerOrWorker(WorkerSelf), s.delegate},
 		"POST /v1/runs/{run}/stop":        {ownerOnly, s.stopRun},
 		"POST /v1/workers/{worker}/state": {workerOnly(WorkerSelf), s.workerState},
 		"POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply":                       {ownerOnly, s.replyToWorkerRun},
@@ -249,4 +250,6 @@ func (s *service) registerAgentRoutes(mux *routeMux) {
 		}
 		mux.handle(pattern, r.auth, handler)
 	}
+	operations.handle(mux, contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current(), System: true},
+		"commander.agents.delegate", 1, "POST /v1/runs/{run}/workers", ownerOrWorker(WorkerSelf), s.handle(s.delegate))
 }
