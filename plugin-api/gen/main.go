@@ -10,6 +10,8 @@
 package main
 
 import (
+	"agentcommander/internal/agentsoperations/delegategen"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -632,6 +634,9 @@ func generateFor(repository string, registered map[string][]string) (map[string]
 	}
 	files := map[string][]byte{goFile: golang, swiftFile: writeSwift(m)}
 	if err := catalogs(repository, registered, files); err != nil {
+		return nil, err
+	}
+	if err := delegategen.Generate(repository, files); err != nil {
 		return nil, err
 	}
 	if err := generateServiceRoutes(repository, files); err != nil {

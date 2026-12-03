@@ -24,6 +24,8 @@ The local API service and multiplayer device helper each take operating-system l
 
 The Agents CLI and managed MCP status adapters use the same projection and polling behavior over the existing run route. [Shared behavior](../internal/agents/status.go) · [CLI](../cmd/agentctl/agents_status_command.go)
 
+Managed MCP network submission keeps the SDK-validated tool schema and decodes the original request with number-preserving JSON values before using the existing coordinator transport. The shared JSON validator rejects exact duplicate decoded names and invalid Unicode, and checks fixed envelope field names exactly while bounding the minimum encoded content, leaving the device to enforce its actual body limit. A previously journaled ID may conflict when earlier MCP number rounding or number spelling produced a different stored intent; callers can retrieve the existing receipt and decide how to proceed. There is no automatic retry or journal migration. Case-distinct opaque map keys remain distinct, but this does not resolve case-fold ambiguity at an action's typed boundaries; receiver-side action validation remains open. The MCP SDK may reject numbers outside its float64 validation range before the adapter runs. Managed stdio has the SDK's 16 MiB frame limit; other transports and direct callers need their own raw-input limits. [Adapter](../internal/mcpbridge/network_submit.go) · [Device receipt regression](../multiplayer/internal/device/network_submit_precision_test.go)
+
 The Network CLI discovery and receipt commands are Adapters over the same coordinator device transport as managed MCP. Both resolve the device socket through the same Network-owned helper; the device and service retain identity and resource checks. Receipt lookup retains the device's existing uncertain-submission recovery behavior. [Discovery](../cmd/agentctl/network_discover_command.go) · [Receipt](../cmd/agentctl/network_receipt_command.go) · [Socket selection](../internal/networkclient/socket.go)
 The Network CLI online command is an Adapter over the managed MCP device transport, with coordinator identity checked by the existing device and service. [CLI](../cmd/agentctl/network_online_command.go) · [Transport](../internal/mcpbridge/network_client.go)
 
@@ -108,7 +110,7 @@ contribution point for versioned operation descriptions. It uses the existing
 schema-checked contribution registry instead of a second registry. Descriptors
 are metadata and neither select executable handlers nor grant authorization.
 The input, result and error schemas and authority, retry and progress fields
-provide the basis for future CLI and MCP bindings. Those bindings and parity
+provide the basis for future CLI and MCP bindings. General bindings and parity
 checks remain to be implemented. For delegation, tests now exercise the real
 MCP handler with its advertised options, check the registered route's admission
 class and validate an actual worker receipt. Agents uses one request adapter
@@ -126,7 +128,15 @@ versioned descriptor contributed by Agents. Discovery inspects that parser,
 and the inventory records its option mappings and parser defaults. The service
 still applies effective launch defaults and authorizes each request. Other CLI
 parsers, result and error schemas, and dynamic contributions remain unresolved.
-[Descriptor](../internal/agentsoperations/delegate_descriptor.go) · [CLI](../cmd/agentctl/agents_commands.go)
+[Descriptor and compatibility mapping](../internal/agentsoperations/delegate_bindings.json) · [CLI](../cmd/agentctl/agents_commands.go)
+
+For this operation only, Agents keeps the descriptor and client compatibility
+mapping together and generates the managed MCP input, registered names, CLI
+field population and request mapping. The generated adapter preserves the
+CLI and MCP empty-value difference and the existing MCP kind schema; it grants
+no authority. Unsupported mappings fail generation. Other operations, dynamic
+plugins, output/error parity and external-client authentication remain open.
+[Generator](../internal/agentsoperations/delegategen/delegation.go) · [Bootstrap tests](../internal/agentsoperations/delegategen/bootstrap_test.go)
 
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs
