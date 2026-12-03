@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 final class FakeInspector: SigningInspector {
     var readings: [SigningFacts]
@@ -20,7 +21,9 @@ final class FakeInspector: SigningInspector {
         let valid = SigningFacts(identifier: BrokerRole.broker.rawValue, team: "ABCDE12345", hasCertificates: true, hasCMS: true)
         let fake = FakeInspector([valid, valid])
         let peer = try peerRequirement(for: .broker, inspector: fake)
-        precondition(fake.checks == 1 && peer.text == "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\" and identifier \"local.agentcommander.broker-client\"")
+        precondition(fake.checks == 1 && peer.text == "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\" and (identifier \"local.agentcommander.broker-client\" or identifier \"local.agentcommander.service\")")
+        var parsed: SecRequirement?
+        precondition(SecRequirementCreateWithString(peer.text as CFString, SecCSFlags(), &parsed) == errSecSuccess && parsed != nil)
         let client = SigningFacts(identifier: BrokerRole.client.rawValue, team: valid.team, hasCertificates: true, hasCMS: true)
         let clientPeer = try peerRequirement(for: .client, inspector: FakeInspector([client, client]))
         precondition(clientPeer.text == "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\" and identifier \"local.agentcommander.broker\"")

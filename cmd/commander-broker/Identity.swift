@@ -6,7 +6,16 @@ enum BrokerRole: String {
     case broker = "local.agentcommander.broker"
     case client = "local.agentcommander.broker-client"
 
-    var peer: BrokerRole { self == .broker ? .client : .broker }
+    // The broker exposes only a non-secret diagnostic to these fixed roles.
+    // A same-team signature does not identify a service instance or session.
+    var peerPredicate: String {
+        switch self {
+        case .broker:
+            return "(identifier \"local.agentcommander.broker-client\" or identifier \"local.agentcommander.service\")"
+        case .client:
+            return "identifier \"local.agentcommander.broker\""
+        }
+    }
 }
 
 enum IdentityError: Error { case unavailable }
@@ -43,7 +52,7 @@ func peerRequirement(for role: BrokerRole, inspector: SigningInspector) throws -
     guard valid(checked), checked == preliminary else { throw IdentityError.unavailable }
     // A valid signature from the same Apple-issued team is a relationship,
     // not proof of the intended distribution, user, session, or authorization.
-    return PeerRequirement(text: "anchor apple generic and certificate leaf[subject.OU] = \"\(checked.team)\" and identifier \"\(role.peer.rawValue)\"")
+    return PeerRequirement(text: "anchor apple generic and certificate leaf[subject.OU] = \"\(checked.team)\" and \(role.peerPredicate)")
 }
 
 final class SystemSigningInspector: SigningInspector {
