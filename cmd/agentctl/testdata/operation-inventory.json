@@ -287,6 +287,11 @@
       "name": "withdraw-question",
       "dispatcher": "call",
       "in_usage": true
+    },
+    {
+      "name": "worker-gateway-stdio",
+      "dispatcher": "run",
+      "in_usage": false
     }
   ],
   "routes": [
@@ -2064,6 +2069,10 @@
     },
     {
       "scope": "cli/withdraw-question",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/worker-gateway-stdio",
       "reason": "subcommands and options are opaque"
     },
     {

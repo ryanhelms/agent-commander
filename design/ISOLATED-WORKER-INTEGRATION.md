@@ -12,6 +12,13 @@ must fail closed for unsupported attachment selections, providers, resume and
 remote placement. This is an initial increment; the requested project model
 still requires runs to access all of their authorized attachments.
 
+The operation inventory records `worker-gateway-stdio` as a registered command
+with an opaque, unresolved CLI surface. It is internal transport, not a
+verified public operation, and its absence from usage text is not an access
+control. The checked-in inventory is self-editable and does not establish the
+independent no-new-gap parity gate; a tested internal-command classification
+and the remaining operation bindings are still required.
+
 ## Authority and storage
 
 1. **`internal/service/runs.go`, `launch_admission.go`, `provider_session.go`:**
