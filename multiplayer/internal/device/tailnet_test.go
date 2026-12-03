@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,8 @@ whois)
   [ -f "$D/whois-$3.json" ] && { cat "$D/whois-$3.json"; exit 0; }
   echo "no match for IP" >&2; exit 1 ;;
 status)
+  [ -f "$D/status.block" ] && { touch "$D/status.started"; exec sleep 30; }
+  [ -f "$D/status.echo" ] && { cat "$D/keyfile" >&2; exit 1; }
   cat "$D/status.json"
   [ -f "$D/status.exit" ] && exit 1
   exit 0 ;;
@@ -41,8 +44,11 @@ login)
     fi
     prev="$a"
   done
+  [ -f "$D/login.echo" ] && { cat "$D/keyfile"; cat "$D/keyfile" >&2; exit 1; }
   [ -f "$D/login.fail" ] && { echo "backend error: invalid key" >&2; exit 1; }
   [ -f "$D/after-login.json" ] && cp "$D/after-login.json" "$D/status.json"
+  [ -f "$D/after-status-fail" ] && touch "$D/status.echo"
+  [ -f "$D/after-status-block" ] && touch "$D/status.block"
   [ -f "$D/login.block" ] && sleep 1
   exit 0 ;;
 esac
@@ -298,11 +304,91 @@ func TestTailnetJoinAuthKeyFailureRemovesKey(t *testing.T) {
 	f.write(t, "login.fail", "")
 	m := tailnetManager(t, f.path, nil)
 	_, e := call(t, m.Handler(), "tailnet-join", map[string]any{"loginServer": "https://hs.example.test", "authKey": "tskey-bad"})
-	if !strings.Contains(e, "invalid key") || strings.Contains(e, "tskey-bad") {
+	if !strings.Contains(e, "check status before retrying") || strings.Contains(e, "tskey-bad") || strings.Contains(e, "invalid key") {
 		t.Fatalf("join error: %q", e)
 	}
 	if _, err := os.Stat(strings.TrimSpace(f.read("keypath"))); !os.IsNotExist(err) {
 		t.Fatalf("key file left behind after failure: %v", err)
+	}
+}
+
+func TestTailnetJoinAuthKeyDoesNotReturnReflectedOutput(t *testing.T) {
+	const syntheticKey = "test-key-reflected"
+	f := newFakeCLI(t, needsLoginStatus)
+	f.write(t, "login.echo", "")
+	m := tailnetManager(t, f.path, nil)
+	_, errText := call(t, m.Handler(), "tailnet-join", map[string]any{"loginServer": "https://hs.example.test", "authKey": syntheticKey})
+	if !strings.Contains(errText, "check status before retrying") || strings.Contains(errText, syntheticKey) {
+		t.Fatal("reflected CLI output was returned or failure was not reported")
+	}
+	if count := strings.Count(f.read("args"), "login --login-server"); count != 1 {
+		t.Fatalf("login was executed %d times", count)
+	}
+}
+
+func TestTailnetJoinAuthKeyStatusFailureDoesNotReturnOutput(t *testing.T) {
+	const syntheticKey = "test-key-reflected-after-login"
+	f := newFakeCLI(t, needsLoginStatus)
+	f.write(t, "after-status-fail", "")
+	m := tailnetManager(t, f.path, nil)
+	_, errText := call(t, m.Handler(), "tailnet-join", map[string]any{"loginServer": "https://hs.example.test", "authKey": syntheticKey})
+	if !strings.Contains(errText, "status is unavailable") || !strings.Contains(errText, "check status before retrying") || strings.Contains(errText, syntheticKey) {
+		t.Fatal("post-login status output was returned or uncertainty was not reported")
+	}
+	if count := strings.Count(f.read("args"), "login --login-server"); count != 1 {
+		t.Fatalf("login was executed %d times", count)
+	}
+}
+
+func TestTailnetJoinAuthKeyStatusCancellationReportsUncertainty(t *testing.T) {
+	f := newFakeCLI(t, needsLoginStatus)
+	f.write(t, "after-status-block", "")
+	m := tailnetManager(t, f.path, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.TailnetJoin(ctx, "https://hs.example.test", "test-key", "")
+		done <- err
+	}()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(f.dir, "status.started")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("login returned before status was blocked: %v", err)
+		case <-deadline.C:
+			t.Fatal("post-login status did not start")
+		case <-tick.C:
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "check status before retrying") {
+			t.Fatalf("post-login cancellation: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled status did not return")
+	}
+}
+
+func TestTailnetKeyLoginPreservesCancellationWithoutOutput(t *testing.T) {
+	f := newFakeCLI(t, needsLoginStatus)
+	m := tailnetManager(t, f.path, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.runTailscaleOutput(ctx, time.Second, true, "login")
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "check status before retrying") {
+		t.Fatalf("key login cancellation: %v", err)
+	}
+	if strings.Contains(f.read("args"), "login") {
+		t.Fatal("canceled login started a child")
 	}
 }
 

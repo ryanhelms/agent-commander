@@ -73,6 +73,9 @@ the descriptor is lost. Replacing the file requires a verified handoff, output
 suppression or safe redaction, explicit uncertain-outcome handling, and no
 automatic disk fallback or retry. Existing orphaned key files need a separate
 identity-checked cleanup; the descriptor primitive does not remove them.
+The current key-login path discards CLI output and returns a generic failure or
+cancellation with a status-check instruction, because the command may have
+changed state before it failed. The browser login and status output are unchanged.
 
 ## Device side: the tray UI (frontend task)
 

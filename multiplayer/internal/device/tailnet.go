@@ -144,6 +144,13 @@ func isExecutable(p string) bool {
 
 // runTailscale runs the CLI and returns stdout. A failure carries stderr.
 func (m *Manager) runTailscale(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	return m.runTailscaleOutput(ctx, timeout, false, args...)
+}
+
+// A key login can cause the CLI or its local API to echo the key in either
+// stream. Discard both streams rather than attempting partial redaction. A
+// failed command may still have changed the daemon's state.
+func (m *Manager) runTailscaleOutput(ctx context.Context, timeout time.Duration, sensitive bool, args ...string) ([]byte, error) {
 	cli, e := m.tailscaleCLI()
 	if e != nil {
 		return nil, e
@@ -152,8 +159,17 @@ func (m *Manager) runTailscale(ctx context.Context, timeout time.Duration, args 
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, cli, args...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if e = cmd.Run(); e != nil {
+	if !sensitive {
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	}
+	e = cmd.Run()
+	if sensitive && ctx.Err() != nil {
+		return nil, fmt.Errorf("Tailscale key login may have changed state; check status before retrying: %w", ctx.Err())
+	}
+	if e != nil {
+		if sensitive {
+			return nil, errors.New("Tailscale key login failed; check status before retrying")
+		}
 		return stdout.Bytes(), tailscaleError(args[0], e, stderr.String())
 	}
 	return stdout.Bytes(), nil
@@ -300,10 +316,17 @@ func (m *Manager) TailnetJoin(ctx context.Context, loginServer, authKey, hostnam
 		if e = errors.Join(os.Chmod(path, 0600), we, ce); e != nil {
 			return nil, errors.New("could not store the auth key for the Tailscale CLI")
 		}
-		if _, e = m.runTailscale(ctx, tailnetKeyLoginTimeout, append(args, "--auth-key", "file:"+path)...); e != nil {
+		if _, e = m.runTailscaleOutput(ctx, tailnetKeyLoginTimeout, true, append(args, "--auth-key", "file:"+path)...); e != nil {
 			return nil, e
 		}
-		return m.TailnetStatus(ctx)
+		status, e := m.TailnetStatus(ctx)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("Tailscale key login may have changed state; check status before retrying: %w", ctx.Err())
+		}
+		if e != nil || !status.Installed {
+			return nil, errors.New("Tailscale key login completed but status is unavailable; check status before retrying")
+		}
+		return status, nil
 	}
 
 	cli, e := m.tailscaleCLI()
