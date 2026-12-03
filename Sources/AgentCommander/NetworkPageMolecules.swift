@@ -303,7 +303,7 @@ struct ShellPersonCell: View {
         HStack(spacing: Space.s) {
             ThemeAvatar(image: nil, name: name, size: 22)
             VStack(alignment: .leading, spacing: 2) {
-                ShellCellFigure(text: name)
+                ShellCellName(text: name, keepsFigureDigits: true)
                 ShellServerTag(id: serverID, name: serverName)
             }
         }
@@ -358,6 +358,27 @@ struct ShellCellText: View {
                     .fixedSize(horizontal: false, vertical: detailWraps)
             }
         }
+    }
+}
+
+/// A person's or a worker's name in a table cell, in the theme's `page.nameType`. A handle a
+/// person would copy from a field or a command is data and is not drawn with this.
+struct ShellCellName: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    /// The cell was a `ShellCellFigure` before `page.nameType` existed, so a theme that still draws
+    /// the name in `type.data` keeps that cell's fixed-width digits. A theme with its own name type
+    /// (Quiet) draws the digits as its `name` role does everywhere else.
+    var keepsFigureDigits = false
+
+    var body: some View {
+        (Self.hasFigureDigits(keepsFigureDigits, in: theme) ? Text(text).monospacedDigit() : Text(text))
+            .themeType(theme.page.nameType).lineLimit(1)
+            .foregroundStyle(.theme(\.color.foreground))
+    }
+
+    static func hasFigureDigits(_ keepsFigureDigits: Bool, in theme: Theme) -> Bool {
+        keepsFigureDigits && theme.page.nameType == theme.type.data
     }
 }
 

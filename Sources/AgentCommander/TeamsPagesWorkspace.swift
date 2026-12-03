@@ -192,7 +192,8 @@ struct TeamsCombinedBand: View {
             HStack(spacing: Space.s) {
                 ThemeAvatar(image: nil, name: row.handle.multiplayerDisplay, size: 22)
                 VStack(alignment: .leading, spacing: 2) {
-                    ShellCellFigure(text: row.isMine ? "\(row.handle.multiplayerDisplay) (you)" : row.handle.multiplayerDisplay)
+                    ShellCellName(text: row.isMine ? "\(row.handle.multiplayerDisplay) (you)" : row.handle.multiplayerDisplay,
+                                  keepsFigureDigits: true)
                     MultiplayerStateLabel(lamp: row.isOnline ? .on : .off, text: row.isOnline ? "Online" : "Offline",
                                           tone: row.isOnline ? .working : .neutral)
                 }
@@ -206,8 +207,7 @@ struct TeamsCombinedBand: View {
         if let worker = row.worker {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                    Text(worker.name.multiplayerDisplay).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
-                        .lineLimit(1).layoutPriority(1)
+                    ShellCellName(text: worker.name.multiplayerDisplay).layoutPriority(1)
                     Text(worker.state).themeType(theme.type.state).foregroundStyle(.theme(worker.tone.role)).lineLimit(1)
                 }
                 MultiplayerAgentChip(capabilities: worker.capabilities)

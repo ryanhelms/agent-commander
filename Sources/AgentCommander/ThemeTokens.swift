@@ -261,6 +261,8 @@ struct Theme: Equatable, Sendable {
         let cardRadius: CGFloat
         let cardFill: ThemeColor
         let cardSelectedFill: ThemeFill
+        /// A person's or a worker's name in a table cell. A value a person would copy stays in `type.data`.
+        let nameType: ThemeFont
 
         /// The page roles of a theme whose token file has no `page` group: what the pages drew
         /// from the contract's own roles before the group existed. Console and Black glass hold
@@ -270,7 +272,8 @@ struct Theme: Equatable, Sendable {
                  footFill: theme.surface.footerFill, headerInk: theme.color.secondary,
                  rowSelectedFill: theme.surface.selectedFill, rowSelectedEdge: theme.surface.selectedEdge,
                  rowMarker: theme.line.selectedMarker, cardRadius: theme.radius.tile,
-                 cardFill: theme.color.well, cardSelectedFill: .flat(theme.color.selection))
+                 cardFill: theme.color.well, cardSelectedFill: .flat(theme.color.selection),
+                 nameType: theme.type.data)
         }
     }
 
@@ -411,7 +414,8 @@ extension Theme {
             // What the pages drew with before the roles existed.
             pageRoles: Page(regionEdge: ink(0xFFFFFF, 0.16), regionRule: 1, footFill: ink(0x17181F, 0.6),
                             headerInk: color.secondary, rowSelectedFill: selectedFill, rowSelectedEdge: ink(0x8BA3C4),
-                            rowMarker: 0, cardRadius: 13, cardFill: color.well, cardSelectedFill: .flat(color.selection)))
+                            rowMarker: 0, cardRadius: 13, cardFill: color.well, cardSelectedFill: .flat(color.selection),
+                            nameType: system(14, .semibold)))
     }()
 
     /// The operations-console look of DESIGN.md.
@@ -471,7 +475,8 @@ extension Theme {
             // What the pages drew with before the roles existed.
             pageRoles: Page(regionEdge: color.hair, regionRule: 1, footFill: color.well,
                             headerInk: color.secondary, rowSelectedFill: .flat(color.selection), rowSelectedEdge: color.border,
-                            rowMarker: 2, cardRadius: 2, cardFill: color.well, cardSelectedFill: .flat(color.selection)))
+                            rowMarker: 2, cardRadius: 2, cardFill: color.well, cardSelectedFill: .flat(color.selection),
+                            nameType: type.data))
     }()
 
     /// "Two speeds": the foundations and the main-window frame of DESIGN.md "Quiet theme". The
@@ -544,10 +549,11 @@ extension Theme {
             // over its foot, and no band at the foot. Rows keep their hairlines. A selected row
             // is the wash with the 2 pt `focus` marker, which carries the selection where the
             // wash alone is too faint to. Column names are in `tertiary`. A board card is one
-            // faint step up from the surface, with 8 pt corners.
+            // faint step up from the surface, with 8 pt corners. A member's or a worker's name
+            // is in the system face, as every other name in a table is.
             pageRoles: Page(regionEdge: clear, regionRule: 0, footFill: clear,
                             headerInk: color.tertiary, rowSelectedFill: .flat(white.opacity(0.07)), rowSelectedEdge: clear,
                             rowMarker: 2, cardRadius: 8, cardFill: white.opacity(0.04),
-                            cardSelectedFill: .flat(white.opacity(0.09))))
+                            cardSelectedFill: .flat(white.opacity(0.09)), nameType: type.name))
     }()
 }

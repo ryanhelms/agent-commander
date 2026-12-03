@@ -377,6 +377,31 @@ import Testing
         }
     }
 
+    /// DESIGN.md "Names and values": a person's or a worker's name in a table is in the system
+    /// face in Quiet, and a value a person would copy stays mono. Console and Black glass draw
+    /// the name with `type.data`, as they did before the role existed.
+    @Test func tableNamesAreInTheSystemFaceOnlyWhereTheThemeSaysSo() {
+        #expect(Theme.quiet.page.nameType == Theme.quiet.type.name)
+        #expect(Theme.quiet.page.nameType.face == .system)
+        #expect(Theme.quiet.type.data.face == .mono && Theme.quiet.type.mono.face == .mono)
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(theme.page.nameType == theme.type.data, "\(theme.id.rawValue)")
+        }
+        #expect(Theme.console.page.nameType == ThemeFont(face: .mono, size: 11, weight: .medium))
+        #expect(Theme.blackGlass.page.nameType == ThemeFont(face: .system, size: 14, weight: .semibold))
+    }
+
+    /// A name cell that was a `ShellCellFigure` keeps fixed-width digits where the theme still draws
+    /// it in `type.data`. The worker's name never had them, and Quiet's name type takes none.
+    @Test func tableNamesKeepFigureDigitsOnlyWhereTheyHadThem() {
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(ShellCellName.hasFigureDigits(true, in: theme), "\(theme.id.rawValue)")
+            #expect(!ShellCellName.hasFigureDigits(false, in: theme), "\(theme.id.rawValue)")
+        }
+        #expect(!ShellCellName.hasFigureDigits(true, in: .quiet))
+        #expect(!ShellCellName.hasFigureDigits(false, in: .quiet))
+    }
+
     @Test func quietPageInksReachContrastOnTheirSurfaces() {
         let theme = Theme.quiet
         let ground = theme.material.opaqueCanvasFill.hex
