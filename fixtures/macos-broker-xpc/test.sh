@@ -4,6 +4,7 @@ set -euo pipefail
 # This creates only a disposable app/XPC bundle. It does not install or
 # register a launchd helper, use a signing identity, or touch Keychain.
 fixture_dir="$(cd "$(dirname "$0")" && pwd -P)"
+shared_dir="$(cd "$fixture_dir/../../cmd/commander-broker" && pwd -P)"
 scratch="$(mktemp -d /private/tmp/ac-broker-fixture.XXXXXXXX)"
 trap 'rm -rf -- "$scratch"' EXIT
 app="$scratch/Fixture.app"
@@ -12,14 +13,14 @@ service_name="local.agentcommander.fixture.${scratch##*.}"
 mkdir -p "$app/Contents/MacOS" "$service/Contents/MacOS" "$scratch/home" "$scratch/tmp" "$scratch/modules"
 export HOME="$scratch/home" TMPDIR="$scratch/tmp" CLANG_MODULE_CACHE_PATH="$scratch/modules"
 
-swiftc "$fixture_dir/Completion.swift" "$fixture_dir/CompletionTests.swift" -o "$scratch/completion-tests"
+swiftc "$shared_dir/Completion.swift" "$fixture_dir/CompletionTests.swift" -o "$scratch/completion-tests"
 "$scratch/completion-tests"
-swiftc "$fixture_dir/Completion.swift" "$fixture_dir/Protocol.swift" "$fixture_dir/Client.swift" -o "$app/Contents/MacOS/Client"
+swiftc "$shared_dir/Completion.swift" "$shared_dir/Protocol.swift" "$fixture_dir/Client.swift" -o "$app/Contents/MacOS/Client"
 codesign --force --sign - --identifier local.agentcommander.fixture.client "$app/Contents/MacOS/Client"
 client_hash="$(codesign -dvvvv "$app/Contents/MacOS/Client" 2>&1 | sed -n 's/^CDHash=//p')"
 test "${#client_hash}" -eq 40
 
-swiftc "$fixture_dir/Protocol.swift" "$fixture_dir/Broker.swift" -o "$service/Contents/MacOS/Broker"
+swiftc "$shared_dir/Protocol.swift" "$fixture_dir/Broker.swift" -o "$service/Contents/MacOS/Broker"
 cat > "$service/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
