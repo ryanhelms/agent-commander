@@ -18,7 +18,7 @@ type frontendArguments struct {
 func registerFrontendTools(ctx context.Context, s *mcp.Server, c *localapi.Client, workerPath string) {
 	path := workerPath + "/frontend-tools"
 	register(s, "commander_frontend_tools", "List tools offered by the app for the current Commander follow-up, including argument schemas. Use this when the developer requests an app tool.", func(ctx context.Context, _ struct{}) (json.RawMessage, error) {
-		return c.Do(ctx, "GET", path, nil)
+		return frontendtools.List(ctx, c, workerPath)
 	})
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "commander_call_frontend", Description: "Invoke a tool offered for this follow-up and wait for the app's result. Use the exact name and validated arguments from commander_frontend_tools.",

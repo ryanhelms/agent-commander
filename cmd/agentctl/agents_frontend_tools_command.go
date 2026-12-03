@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 
+	"agentcommander/internal/frontendtools"
 	"agentcommander/internal/localapi"
 )
 
@@ -23,7 +24,7 @@ var frontendToolsCommand = command{
 		if err != nil || os.Getenv("AGENT_COMMANDER_TOKEN") == "" {
 			return errors.New("frontend-tools needs a Commander-managed worker identity and credential")
 		}
-		result, err := env.api.Do(ctx, "GET", "/v1/workers/"+worker+"/frontend-tools", nil)
+		result, err := frontendtools.List(ctx, env.api, "/v1/workers/"+worker)
 		if err != nil {
 			return err
 		}

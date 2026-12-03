@@ -87,6 +87,14 @@ func TestFrontendToolsCLIImplementsLiveMCPSchema(t *testing.T) {
 		if !found || schema.Type != "object" || len(schema.Properties) != 0 || len(schema.Required) != 0 || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
 			t.Fatalf("%s schema: %+v", role, schema)
 		}
+		beforeInvalid := listCalls.Load()
+		invalid, invalidErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "commander_frontend_tools", Arguments: map[string]any{"extra": true}})
+		if invalidErr == nil && (invalid == nil || !invalid.IsError) {
+			t.Fatalf("%s MCP accepted an extra input: %+v", role, invalid)
+		}
+		if listCalls.Load() != beforeInvalid {
+			t.Fatal("invalid MCP input reached the listing endpoint")
+		}
 		got, err := callMCP(ctx, session, "commander_frontend_tools", struct{}{})
 		if err != nil || string(got) != response {
 			t.Fatalf("MCP: %s %v", got, err)
@@ -121,8 +129,8 @@ func TestFrontendToolsCLIImplementsLiveMCPSchema(t *testing.T) {
 		t.Fatalf("CLI made unexpected calls: ready %d list %d", readyCalls.Load()-readyBefore, listCalls.Load()-listBefore)
 	}
 	for _, args := range [][]string{{"frontend-tools", "extra"}, {"frontend-tools", "--help"}} {
-		if err := run(args); err == nil {
-			t.Fatalf("accepted %v", args)
+		if err := run(args); err == nil || err.Error() != "usage: agentctl frontend-tools" {
+			t.Fatalf("unexpected error for %v: %v", args, err)
 		}
 	}
 	for _, value := range []string{"", "../sibling"} {

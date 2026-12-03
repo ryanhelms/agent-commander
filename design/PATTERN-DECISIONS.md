@@ -366,6 +366,11 @@ For frontend tools, AG-UI definitions are bound to an accepted follow-up and dis
 
 The frontend tool service checks argument objects for ambiguous JSON before schema validation and dispatch, using the versioned bounded argument validator only as a reject-only guard. It rejects invalid UTF-8, unpaired surrogates, decoded duplicate keys, Unicode simple-fold-equivalent keys, and numeric tokens longer than 128 bytes. It preserves the original accepted argument bytes. This conservative check can reject formerly accepted case-distinct keys and long number tokens; it does not establish that every app decoder or type coercion yields the same effective values. [Service](../internal/service/frontend_tools.go) · [Integration test](../cmd/agentctl/agents_frontend_argument_integration_test.go)
 
+Frontend-tool discovery uses the same Agents-owned listing adapter from the
+CLI and MCP. The worker-self service route retains authorization; MCP startup
+continues to announce readiness independently and CLI listing does not.
+[Adapter](../internal/frontendtools/list.go) · [Client parity](../cmd/agentctl/agents_frontend_tools_integration_test.go)
+
 The managed frontend CLI and MCP adapters share the same call lifecycle. A caller cancellation can retire a known call while a missing create response or a lost result remains uncertain. The CLI does not announce frontend readiness. [Shared call](../internal/frontendtools/call.go) · [CLI](../cmd/agentctl/agents_frontend_call_command.go)
 
 Accepted frontend results enter a private, operation-scoped Message Store before acknowledgement. The record binds the input and result to the worker, operation and app principal. An authorized replay returns the accepted call and result as conversation messages, and an identical result retry returns the same receipt. The records stay outside the workspace snapshot. A restart can leave pending tool work uncertain, so Commander never reissues it from the result store.
