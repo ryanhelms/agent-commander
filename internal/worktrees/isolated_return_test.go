@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -171,5 +172,108 @@ func TestReceiveStandaloneRejectsForeignAndNonDescendant(t *testing.T) {
 	current, err := Source(ctx, target.Path)
 	if err != nil || current != target {
 		t.Fatalf("rejected bundles changed the target checkout: %+v, %v", current, err)
+	}
+}
+
+func TestReceiveStandaloneValidatesAllNewCommitHistory(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		for _, scenario := range []string{"unrelated-merge", "pre-base-fork", "nested-unrelated", "valid-merge", "existing-ancestor-parent", "unchanged-base"} {
+			t.Run(format+"/"+scenario, func(t *testing.T) {
+				ctx := context.Background()
+				path := t.TempDir()
+				if _, err := git(ctx, path, "init", "-b", "main", "--object-format="+format); err != nil {
+					if format == "sha256" {
+						t.Skipf("Git does not support SHA-256 repositories: %v", err)
+					}
+					t.Fatal(err)
+				}
+				run := func(dir string, args ...string) string {
+					t.Helper()
+					out, err := git(ctx, dir, args...)
+					if err != nil {
+						t.Fatalf("git %v: %v", args, err)
+					}
+					return out
+				}
+				run(path, "config", "user.name", "Commander Test")
+				run(path, "config", "user.email", "qa@example.test")
+				run(path, "commit", "--allow-empty", "-m", "existing ancestor")
+				ancestor := run(path, "rev-parse", "HEAD")
+				run(path, "commit", "--allow-empty", "-m", "recorded base")
+				target, err := Source(ctx, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				worker, err := PrepareStandalone(ctx, target, filepath.Join(t.TempDir(), "worker"), "worker-one")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run(worker.Path, "config", "user.name", "Worker")
+				run(worker.Path, "config", "user.email", "worker@example.test")
+				tree := run(worker.Path, "rev-parse", target.Base+"^{tree}")
+				var introduced []string
+				commit := func(message string, parents ...string) string {
+					t.Helper()
+					args := []string{"commit-tree", tree, "-m", message}
+					for _, parent := range parents {
+						args = append(args, "-p", parent)
+					}
+					id := run(worker.Path, args...)
+					introduced = append(introduced, id)
+					return id
+				}
+				revision := target.Base
+				reject := false
+				switch scenario {
+				case "unrelated-merge":
+					left := commit("worker change", target.Base)
+					foreign := commit("unrelated root")
+					revision, reject = commit("merge unrelated root", left, foreign), true
+				case "pre-base-fork":
+					left := commit("worker change", target.Base)
+					fork := commit("fork from prior ancestor", ancestor)
+					revision, reject = commit("merge prior fork", left, fork), true
+				case "nested-unrelated":
+					left := commit("worker change", target.Base)
+					foreign := commit("unrelated root")
+					merge := commit("nested merge", left, foreign)
+					revision, reject = commit("after nested merge", merge), true
+				case "valid-merge":
+					left := commit("worker left", target.Base)
+					right := commit("worker right", target.Base)
+					revision = commit("merge worker branches", left, right)
+				case "existing-ancestor-parent":
+					left := commit("worker change", target.Base)
+					revision = commit("merge existing ancestor", left, ancestor)
+				}
+				// Every adversarial merge still passes the old base-ancestry check.
+				run(worker.Path, "merge-base", "--is-ancestor", target.Base, revision)
+				run(worker.Path, "update-ref", "refs/heads/"+worker.Branch, revision)
+				bundle, actual := standaloneBundle(t, worker)
+				if actual != revision {
+					t.Fatal("bundle fixture has the wrong revision")
+				}
+				for _, id := range introduced {
+					if _, err := git(ctx, target.Path, "cat-file", "-e", id); err == nil {
+						t.Fatal("test commit already exists in the host")
+					}
+				}
+				err = ReceiveStandalone(ctx, target, worker, revision, t.TempDir(), bytes.NewReader(bundle))
+				if reject {
+					if err == nil || !strings.Contains(err.Error(), "history introduces commits outside the recorded base") {
+						t.Fatalf("expected an out-of-base history error, got %v", err)
+					}
+					for _, id := range introduced {
+						if _, err := git(ctx, target.Path, "cat-file", "-e", id); err == nil {
+							t.Fatal("rejected bundle imported a new commit into the host")
+						}
+					}
+				} else if err != nil {
+					t.Fatalf("valid worker history rejected: %v", err)
+				} else if _, err := git(ctx, target.Path, "cat-file", "-e", revision); err != nil {
+					t.Fatalf("accepted revision was not imported: %v", err)
+				}
+			})
+		}
 	}
 }

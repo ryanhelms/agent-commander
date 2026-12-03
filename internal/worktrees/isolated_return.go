@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,10 @@ const maxStandaloneBundleBytes = 512 << 20
 // parent. It must also serialize pruning until the existing integration flow
 // has pinned the commit: imported objects have no ref and can be pruned.
 // A matching base alone does not prove which repository or actor sent a bundle.
+// The caller must supply a reader that unblocks on cancellation and enforce
+// time, CPU and storage quotas. Context cancellation cannot interrupt an
+// arbitrary blocked reader, and the input-size limit does not bound expanded
+// objects, traversal, generated packs or disk use.
 func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revision, scratchParent string, bundle io.Reader) error {
 	worker, ok := strings.CutPrefix(assignment.Branch, "commander/")
 	if !ok || !idPattern.MatchString(worker) || !objectIDPattern.MatchString(target.Base) || assignment.Base != target.Base || !objectIDPattern.MatchString(revision) || len(revision) != len(target.Base) || !filepath.IsAbs(target.Path) || !filepath.IsAbs(scratchParent) || bundle == nil {
@@ -114,6 +119,25 @@ func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revisio
 	}
 	if _, err := run(staging, nil, nil, "merge-base", "--is-ancestor", base, revision); err != nil {
 		return errors.New("worker revision does not descend from the recorded base")
+	}
+	// The revision can descend from base while a merge introduces a different
+	// root or a branch forked before base. Compare the full set of commits new
+	// relative to base to the subset that is descended from base. The counted
+	// outputs are bounded independently of the number of commits; do not
+	// truncate the traversal, since an omitted commit could be unauthorized.
+	rangeSpec := base + ".." + revision
+	all, err := run(staging, nil, nil, "rev-list", "--count", rangeSpec)
+	if err != nil {
+		return fmt.Errorf("inspect worker history: %w", err)
+	}
+	descendants, err := run(staging, nil, nil, "rev-list", "--count", "--ancestry-path="+base, rangeSpec)
+	if err != nil {
+		return fmt.Errorf("inspect worker ancestry: %w", err)
+	}
+	allCount, allErr := strconv.ParseUint(all, 10, 64)
+	descendantCount, descendantErr := strconv.ParseUint(descendants, 10, 64)
+	if allErr != nil || descendantErr != nil || allCount != descendantCount {
+		return errors.New("worker history introduces commits outside the recorded base")
 	}
 	pack, err := os.CreateTemp(dir, "reachable-pack-")
 	if err != nil {

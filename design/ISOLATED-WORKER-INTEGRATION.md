@@ -96,8 +96,9 @@ still requires runs to access all of their authorized attachments.
    a separately reviewed constrained Git service. On result, bind the submitted
    bundle to the recorded assignment, evaluate current write and result-share
    authority, and use the existing return verifier before integration. The
-   verifier currently checks branch, revision, integrity and base ancestry;
-   ancestry alone does not authorize additional merge-parent history. Quota
+   verifier checks branch, revision, integrity, base ancestry and that every
+   newly reachable commit descends from the recorded base. These history checks
+   do not authorize the repository, sender or result. Quota
    decompression and execution, give the bundle reader a deadline, and pin
    accepted objects against pruning until integration or cleanup. Do not
    advance the coordinator checkout until the existing tested integration.
