@@ -37,6 +37,7 @@ enum CommanderTool: String, CaseIterable, Sendable {
     case networkBoard = "commander_network_board"
     case frontendTools = "commander_frontend_tools"
     case callFrontend = "commander_call_frontend"
+    case delegateProtected = "commander_delegate_protected"
 }
 
 /// One helper verb the app sends. Each invocation is `commander-network tray <verb>` with one

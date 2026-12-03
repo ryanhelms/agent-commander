@@ -151,6 +151,7 @@ func TestDelegateManagedBindingRequiresIdentity(t *testing.T) {
 		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_RUN_ID": "run"},
 		{"AGENT_COMMANDER_WORKER_ID": "../worker", "AGENT_COMMANDER_RUN_ID": "run", "AGENT_COMMANDER_TOKEN": "token"},
 		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_RUN_ID": "../run", "AGENT_COMMANDER_TOKEN": "token"},
+		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_RUN_ID": "/", "AGENT_COMMANDER_TOKEN": "token"},
 	} {
 		if _, err := buildServer(t.Context(), localapi.New(os.DevNull, "token"), env, nil); err == nil {
 			t.Errorf("accepted incomplete or invalid managed binding: %v", env)

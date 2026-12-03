@@ -62,7 +62,12 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	b, err := env.api.Do(ctx, call.method, call.path, call.input)
+	var b json.RawMessage
+	if call.once {
+		b, err = env.api.DoOnce(ctx, call.method, call.path, call.input)
+	} else {
+		b, err = env.api.Do(ctx, call.method, call.path, call.input)
+	}
 	if err != nil {
 		return err
 	}
@@ -71,11 +76,22 @@ func run(args []string) error {
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
 	if err = decoder.Decode(&pretty); err != nil {
+		if call.once {
+			return fmt.Errorf("response could not be read; the request may have taken effect, reconcile before retrying: %w", err)
+		}
 		return err
+	}
+	if call.once {
+		brokenPipe := make(chan os.Signal, 1)
+		signal.Notify(brokenPipe, syscall.SIGPIPE)
+		defer signal.Stop(brokenPipe)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(pretty); err != nil {
+		if call.once {
+			return fmt.Errorf("response could not be written; the request may have taken effect, reconcile before retrying: %w", err)
+		}
 		return err
 	}
 	if call.open != nil {

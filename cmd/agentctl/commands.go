@@ -47,6 +47,7 @@ type commandEnv struct {
 type apiCall struct {
 	method, path string
 	input        any
+	once         bool
 	// open, when set, runs after the result prints. Its error is reported
 	// and does not fail the command, because the service saved the result.
 	open func(ctx context.Context, result []byte) error

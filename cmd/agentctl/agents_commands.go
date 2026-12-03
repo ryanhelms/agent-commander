@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
@@ -265,6 +266,41 @@ var delegateCodingCommand = command{
                                          Create an isolated coding worker`,
 	call:    delegateCall,
 	options: delegateOptionDiscovery,
+}
+
+var delegateProtectedCommand = command{
+	name: agentsoperations.ProtectedDelegateCLIName,
+	usage: `  agentctl delegate-protected [--client ID] [--host HOST] [--kind KIND] [--idempotency-key KEY] RUN PARENT NAME TASK
+                                         Request protected delegation`,
+	options: delegateOptionDiscovery,
+	call: func(args []string) (apiCall, error) {
+		for _, arg := range args {
+			if !utf8.ValidString(arg) {
+				return apiCall{}, errors.New("protected delegation arguments must be valid UTF-8")
+			}
+		}
+		options, values, err := delegateFlagSet(args[0])
+		if err != nil {
+			return apiCall{}, err
+		}
+		if err := options.Parse(args[1:]); err != nil {
+			return apiCall{}, errInvalidArgs
+		}
+		positional := append([]string{args[0]}, options.Args()...)
+		id, err := runID(positional)
+		if err != nil {
+			return apiCall{}, err
+		}
+		if len(positional) < 5 {
+			return apiCall{}, errInvalidArgs
+		}
+		input := agentsoperations.DelegateCLIInput(positional[3], strings.Join(positional[4:], " "), values)
+		request, err := agentsoperations.ProtectedDelegateRequest(positional[2], input)
+		if err != nil {
+			return apiCall{}, err
+		}
+		return apiCall{method: "POST", path: "/v1/runs/" + id + agentsoperations.ProtectedDelegateRouteSuffix, input: request, once: true}, nil
+	},
 }
 
 var sessionCommand = command{

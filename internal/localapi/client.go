@@ -79,6 +79,29 @@ func (c *Client) Do(ctx context.Context, method, path string, input any) (json.R
 	return c.exchange(c.http, ctx, method, path, input, nil)
 }
 
+// DoOnce uses a fresh, non-reusable connection for a mutation whose caller
+// must not transparently retry it. It preserves HTTP status through
+// ResponseError and treats any post-dispatch failure as an unknown outcome.
+func (c *Client) DoOnce(ctx context.Context, method, path string, input any) (json.RawMessage, error) {
+	if !strings.HasPrefix(path, "/v1/") {
+		return nil, errors.New("expected a /v1/ API path")
+	}
+	transport, ok := c.http.Transport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("unsupported local API transport")
+	}
+	fresh := transport.Clone()
+	fresh.DisableKeepAlives = true
+	defer fresh.CloseIdleConnections()
+	client := *c.http
+	client.Transport = fresh
+	result, err := c.exchange(&client, ctx, method, path, input, nil)
+	if err != nil {
+		return nil, fmt.Errorf("request may have been accepted; outcome is unknown: %w", err)
+	}
+	return result, err
+}
+
 // WaitWorkerControl shares the client's transport but bounds a server-side wait
 // with its own timeout. Ordinary local API calls keep their shorter timeout.
 func (c *Client) WaitWorkerControl(ctx context.Context, path string) (json.RawMessage, error) {

@@ -133,6 +133,30 @@ no authority. Unsupported mappings fail generation. Other operations, dynamic
 plugins, output/error parity and external-client authentication remain open.
 [Generator](../internal/agentsoperations/delegategen/delegation.go) · [Bootstrap tests](../internal/agentsoperations/delegategen/bootstrap_test.go)
 
+Protected delegation uses separate generated `delegate-protected` and
+`commander_delegate_protected` registrations and a single Agents request
+mapping for the protected route. The same source generates a distinct Agents
+delegation version-2 descriptor and the managed MCP argument schema. This
+descriptor remains unbound here; the protected service route must be joined
+to its actual handler and admission separately. The schemas overaccept some
+inputs: the runtime also rejects names and tasks that are blank after Unicode
+whitespace trimming, idempotency keys over 256 UTF-8 bytes, and run IDs that
+are not valid local API path segments. These checks and the remaining input
+and binding gaps are not a complete machine-checkable parity contract. Each
+request uses a fresh local connection,
+does not follow redirects or retry, and never falls back to the legacy worker
+route. Non-success responses and interrupted responses are treated as having
+an unknown outcome. If the CLI cannot print a successful response, it reports
+that the request may have taken effect; receipt recovery is not yet established.
+The MCP adapter rejects malformed Unicode and duplicate decoded argument names
+before remarshal, with the existing 1 MiB effective-content lower bound; it
+does not attest to bytes before the MCP transport. The service owns its
+admission and can report that protected execution is unavailable; these client
+bindings do not establish authorization, process isolation, or protected work.
+Legacy delegation retains its existing request encoding and receipts.
+[Request mapping](../internal/agentsoperations/delegate_protected.go) ·
+[Pinned old-service fixture](../cmd/agentctl/delegate_protected_old_service_test.go)
+
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs
 the handler. It omits incompatible or missing bindings; the route's existing

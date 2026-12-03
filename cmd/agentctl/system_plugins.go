@@ -29,6 +29,7 @@ func systemCommands() []command {
 		terminalCommand,
 		delegateCommand,
 		delegateCodingCommand,
+		delegateProtectedCommand,
 		integrateCommand,
 		withdrawQuestionCommand,
 		resultCommand,
