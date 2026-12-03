@@ -113,7 +113,7 @@ func run(ctx context.Context, reservation string, c Config, afterInspect func())
 	data, err := command(ctx, "image", "inspect", c.ImageID).Output()
 	if err != nil || json.Unmarshal(data, &images) != nil || len(images) != 1 || images[0].ID != c.ImageID || images[0].OS != "linux" || images[0].Architecture != runtime.GOARCH || len(images[0].Config.Volumes) != 0 {
 		if ctx.Err() != nil {
-			return unknown(nil)
+			return NotStarted, errors.Join(ctx.Err(), context.Cause(ctx))
 		}
 		return NotStarted, errors.New("pinned local worker image is unavailable or unsupported")
 	}

@@ -79,6 +79,71 @@ esac
 	}
 }
 
+func TestRunCancellationDuringImageInspectionDoesNotDispatch(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "ac-container-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	id, err := Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	docker, inspecting, dispatched := filepath.Join(dir, "docker"), filepath.Join(dir, "inspecting"), filepath.Join(dir, "dispatched")
+	script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+  *" image inspect "*) touch %q; exec sleep 30 ;;
+  *" run "*) touch %q ;;
+  *) exit 1 ;;
+esac
+`, inspecting, dispatched)
+	if err := os.WriteFile(docker, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	deadline, stopDeadline := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stopDeadline()
+	ctx, cancel := context.WithCancelCause(deadline)
+	defer cancel(nil)
+	type result struct {
+		outcome Outcome
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		o, err := Run(ctx, id, Config{Docker: docker, Socket: socket, ImageID: "sha256:" + strings.Repeat("b", 64), Checkout: dir, Entrypoint: "/bin/sh", Command: []string{"-c", "true"}})
+		done <- result{o, err}
+	}()
+	for {
+		if _, err := os.Stat(inspecting); err == nil {
+			break
+		}
+		select {
+		case <-deadline.Done():
+			t.Fatal("image inspection did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	revoked := errors.New("fixture lease revoked")
+	cancel(revoked)
+	got := <-done
+	if got.outcome != NotStarted || !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, revoked) {
+		t.Fatalf("inspection cancellation: %v %v", got.outcome, got.err)
+	}
+	if _, err := os.Stat(dispatched); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("run dispatched during canceled inspection: %v", err)
+	}
+}
+
 func TestRunCancellationReturnsUnknownAndCleansOnlyMatchingIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
