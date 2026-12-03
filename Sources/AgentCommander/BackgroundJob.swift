@@ -25,6 +25,8 @@ struct BackgroundJob: Identifiable, Equatable {
         case question
         /// An integration: `candidate.status` by integration ID.
         case integration
+        /// A coordinator's exact operation, from the owner workspace's Network section.
+        case networkOperation
         /// A provider's own child session: a `job` record of kind `agent`, by the tool call ID
         /// that started it (`ProviderJobs`).
         case providerChild
@@ -56,6 +58,8 @@ struct BackgroundJob: Identifiable, Equatable {
     var error: String? = nil
     /// The record's own start time, set only where one exists: a delegated worker's first turn.
     var startedAt: Date? = nil
+    /// The bound time of the Network record's last observed state.
+    var observedAt: Date? = nil
     /// The child's open call as its own console words it. Nil when no call is open.
     var liveSentence: ActivitySentence? = nil
     /// The child's reported progress, for a tracked local Claude worker.
@@ -109,6 +113,7 @@ struct BackgroundJob: Identifiable, Equatable {
         case .worker, .stop, .question: return [.strong(name)]
         case .followUp: return [.text("Follow-up to "), .strong(name)]
         case .integration: return [.text("Integration")]
+        case .networkOperation: return NetworkOperationLine.subject(recordID)
         case .providerChild, .command:
             // The provider's own description, as sent. Without one, what the record says it is.
             let title = text ?? ""
@@ -144,6 +149,7 @@ struct BackgroundJob: Identifiable, Equatable {
                 ? (questionOwner.map { "waiting for \($0.phrase)'s answer" } ?? "waiting for your answer")
                 : Self.plain(state)
         case .followUp, .integration, .providerChild, .command: Self.plain(state)
+        case .networkOperation: NetworkOperationLine.lastKnownWord(state)
         }
     }
 
@@ -233,6 +239,8 @@ struct BackgroundJob: Identifiable, Equatable {
                 return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": " + Self.plain(state)),
                             tag: ActivityTag(word: "uncertain", tone: .wait))
             }
+        case .networkOperation:
+            return NetworkOperationLine.line(self, now: now)
         case .providerChild, .command:
             // The runner's own state word. A spinner needs a record that says running.
             switch word {
@@ -353,6 +361,7 @@ enum BackgroundJobs {
         var requests: [Question] = []
         /// Integration ID → `candidate.status`.
         var integrations: [String: String] = [:]
+        var networkOperations: [String: NetworkOperationRecord] = [:]
         /// A worker's displayed transcript, for its open call and its latest turn.
         var transcript: (Worker) -> [TranscriptEntry] = { _ in [] }
         /// Who answers a worker's pending question when it is not the developer
@@ -362,7 +371,7 @@ enum BackgroundJobs {
 
     /// The jobs the calls in `entries` started, in the order of those calls. A call that names no
     /// ID, or an ID the run holds no record for, starts no job.
-    static func jobs(entries: [TranscriptEntry], records: Records) -> [BackgroundJob] {
+    static func jobs(entries: [TranscriptEntry], records: Records, console: String? = nil) -> [BackgroundJob] {
         let lastPrompt = entries.lastIndex(where: \.isFromUser) ?? -1
         var jobs: [BackgroundJob] = []
         var index: [String: Int] = [:]
@@ -405,6 +414,9 @@ enum BackgroundJobs {
                 var job = BackgroundJob(kind: .integration, recordID: id, state: status)
                 job.isSinceLastPrompt = recent
                 add(job)
+            case .networkSubmit, .networkReceipt:
+                guard let row = NetworkOperationLine.row(for: call, console: console, in: records.networkOperations) else { continue }
+                add(NetworkOperationLine.job(row, recent: recent))
             default:
                 continue
             }

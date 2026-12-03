@@ -439,8 +439,11 @@ enum MembershipRequestFixture {
 
         // The admin's side of the same fixture: two people wait on ryan-mac, and none elsewhere.
         let home = "s-fixture-home"
+        let homeSession = try #require(model.session(home))
+        await homeSession.refresh()?.value
         model.refreshMe(home)
         await model.settle()
+        try #require(homeSession.status?.signedIn == true && model.isAdmin(home))
         await requests.readWaiting(on: home)?.value
         #expect(requests.waiting[home]?.map(\.email) == ["noor@lab.example", "jules@example.org"])
         await requests.readWaiting(on: "s-fixture-studio")?.value
@@ -524,12 +527,38 @@ enum MembershipRequestFixture {
         #expect(!helper.all.contains { $0.verb == .adminRequests }, "a member who isn’t an admin is never asked for the list")
         #expect(model.requests.waiting[Fixture.den] == nil && model.requests.waitingCount == 0)
 
-        // Even asked for directly, a refusal hides the list and raises nothing.
+        // Asking for the Admin read directly still exposes no list or failure.
         await model.requests.readWaiting(on: Fixture.den)?.value
         #expect(model.requests.waiting[Fixture.den] == nil && model.failure == nil)
+        #expect(model.requests.waitingLoad(on: Fixture.den) == nil)
         var server = TeamsPagesContent.Server(id: Fixture.den, name: "den", isAdmin: true)
         server.requests = model.requests.waiting[Fixture.den]
         #expect(server.requests == nil)
+    }
+
+    @Test func aFailedAuthorizedReadClearsRowsAndCanBeRetried() async throws {
+        let (model, helper, world) = await Self.admin()
+        let live = TeamsPagesLiveState()
+        let server = Fixture.den
+        let scope = try #require(live.adminScope(server, model))
+        #expect(model.requests.waitingLoad(on: server)?.value?.count == 2)
+        let goodReply = world.adminReply.withLock { reply in
+            let good = reply
+            reply = "!membership requests temporarily unavailable"
+            return good
+        }
+        await model.requests.readWaiting(on: server)?.value
+        #expect(model.requests.waiting[server] == nil)
+        #expect(model.requests.waitingLoad(on: server)?.failure == "membership requests temporarily unavailable")
+        #expect(live.content(model).server(server)?.requestsRead == .failed("membership requests temporarily unavailable"))
+
+        world.adminReply.withLock { $0 = goodReply }
+        let actions = live.actions(model, share: { _, _ in }, requestAccess: { _, _ in })
+        let before = helper.all.count
+        await actions.retryAdmin(.requests, scope)
+        #expect(helper.all.dropFirst(before).map(\.verb) == [.adminRequests])
+        #expect(model.requests.waitingLoad(on: server)?.value?.count == 2)
+        #expect(live.content(model).server(server)?.requestsRead == .ready)
     }
 
     @Test func theAdminPageAnswersARequestThroughItsAction() async throws {

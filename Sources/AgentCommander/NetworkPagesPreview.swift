@@ -294,7 +294,7 @@ enum NetworkSample {
 @Observable @MainActor
 final class NetworkPreviewState {
     var content = NetworkSample.content
-    var selection = NetworkPagesSelection(directory: "\(NetworkSample.studio)/d-mira", shared: "\(NetworkSample.studio)/res-relay")
+    var selection = NetworkPagesSelection(directory: NetworkDirectoryTarget(server: NetworkSample.studio, resource: "d-mira"), shared: "\(NetworkSample.studio)/res-relay")
     var nickname = ""
     var access = MultiplayerAccessDraft()
     var grant = MultiplayerShareDraft()
@@ -316,6 +316,13 @@ final class NetworkPreviewState {
 
     /// Opens a route and loads what it shows, as the model does.
     func open(_ route: MultiplayerTrayRoute) {
+        let threadTarget = NetworkThreadTarget(route: route)
+        if let threadTarget, content.listedThread(threadTarget) == nil { return }
+        if let fanout = NetworkFanoutTarget(route: route), content.listedFanout(fanout) == nil { return }
+        if threadTarget != NetworkThreadTarget(route: content.route) {
+            content.thread = .loading
+            comment = ""
+        }
         content.route = route
         content.confirmingRemoval = nil
         content.confirmingTrust = nil
@@ -327,7 +334,6 @@ final class NetworkPreviewState {
             content.probe = server.summary.state == .certChanged ? NetworkSample.harborProbe : .idle
         case .share(_, .thread(let request, _)):
             content.thread = .loaded(NetworkSample.thread(for: request))
-            comment = ""
         case .share(_, .audit(let resource)):
             content.audit = .loaded(NetworkSample.audit.filter { resource.isEmpty || $0.resource == resource })
         case .profile(let id):
@@ -338,6 +344,18 @@ final class NetworkPreviewState {
         default:
             break
         }
+    }
+
+    private func postComment(to target: NetworkThreadTarget) {
+        guard NetworkThreadTarget(route: content.route) == target, content.listedThread(target) != nil,
+              MultiplayerShareModel.canPost(comment: comment) else { return }
+        let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = try? JSONEncoder().encode(text), let quoted = String(data: data, encoding: .utf8) else { return }
+        let added: [MultiplayerComment] = NetworkSample.decode("""
+        [{"id":"c-\(UUID().uuidString)","author":"ryan","authorKind":"user","at":"\(MultiplayerTime.format(content.now))","text":\(quoted)}]
+        """)
+        content.thread = .loaded(MultiplayerThread(comments: (content.thread.value?.comments ?? []) + added))
+        comment = ""
     }
 
     private func update(_ id: String, _ change: (inout NetworkPagesContent.Server) -> Void) {
@@ -371,7 +389,8 @@ final class NetworkPreviewState {
             return !name.isEmpty && name != server.summary.name
         }()
         shown.canTrust = content.probe.probe != nil && content.openServer?.summary.state == .certChanged
-        shown.canComment = !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        shown.canComment = NetworkThreadTarget(route: shown.route).flatMap(shown.listedThread) != nil
+            && MultiplayerShareModel.canPost(comment: comment)
         shown.canSendFanout = fanout.canSend
         shown.canSaveProfile = profile.problem == nil && profile.hasChanges
         shown.activity = content.activity.filter {
@@ -570,7 +589,7 @@ final class NetworkPreviewState {
         // Directory
         actions.requestAccess = { [self] entry, server in
             access = MultiplayerAccessDraft(actions: entry.requestable.count == 1 ? Set(entry.requestable) : [])
-            selection.directory = "\(server)/\(entry.id)"
+            selection.directory = NetworkDirectoryTarget(server: server, resource: entry.id)
             open(.share(server, .requestAccess(resource: entry.id)))
         }
         actions.sendAccessRequest = { [self] in
@@ -608,13 +627,11 @@ final class NetworkPreviewState {
         // Threads and audit
         actions.openThread = { [self] request, title, server in open(.share(server, .thread(request: request, title: title))) }
         actions.postComment = { [self] in
-            let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, let data = try? JSONEncoder().encode(text), let quoted = String(data: data, encoding: .utf8) else { return }
-            let added: [MultiplayerComment] = NetworkSample.decode("""
-            [{"id":"c-\(UUID().uuidString)","author":"ryan","authorKind":"user","at":"\(MultiplayerTime.format(content.now))","text":\(quoted)}]
-            """)
-            content.thread = .loaded(MultiplayerThread(comments: (content.thread.value?.comments ?? []) + added))
-            comment = ""
+            if let target = NetworkThreadTarget(route: content.route) { postComment(to: target) }
+        }
+        actions.postThreadComment = { [self] in postComment(to: $0) }
+        actions.refreshThread = { [self] target in
+            if NetworkThreadTarget(route: content.route) == target { open(content.route) }
         }
         actions.openAudit = { [self] resource, server in open(.share(server, .audit(resource: resource))) }
         actions.reload = { [self] in open(content.route) }
@@ -622,8 +639,17 @@ final class NetworkPreviewState {
         // Fan-out
         actions.openFanout = { [self] request, server in open(.share(server, .compare(request: request))) }
         actions.chooseWinner = { [self] child, request, server in
+            let target = NetworkFanoutTarget(server: server, request: request)
+            guard content.currentFanoutChild(child, in: target)?.succeeded == true else { return }
             let key = MultiplayerWinnerStore.key(request, on: server)
             content.winners[key] = content.winners[key] == child ? nil : child
+        }
+        actions.openFanoutChildThread = { [self] child, target in
+            guard let answer = content.currentFanoutChild(child, in: target) else { return }
+            let thread = NetworkThreadTarget(server: target.server, request: answer.id)
+            guard let row = content.listedThread(thread) else { return }
+            go(NetworkPlace.threads)
+            open(.share(thread.server, .thread(request: thread.request, title: row.title)))
         }
         actions.startFanout = { [self] server in
             fanout = MultiplayerFanoutDraft()

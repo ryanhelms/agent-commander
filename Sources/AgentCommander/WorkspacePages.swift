@@ -356,6 +356,13 @@ struct CheckoutLink: Identifiable, Equatable {
 /// checkouts and no identity, which are the concept's (`linkCheckout` and `identity` are nil), and
 /// the page ends after the runs.
 struct ProjectPage: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.windowFocus) private var windowFocus
+    @Environment(\.agentsWindowSession) private var agentsWindow
+    @Environment(\.projectRunReviewKey) private var projectKey
+    @AccessibilityFocusState private var spokenRun: String?
+    @State private var previewReview = NeedsYouReviewState()
+
     let name: String
     let path: String
     var identity: String? = nil
@@ -371,7 +378,46 @@ struct ProjectPage: View {
     var canStart = true
     var linkCheckout: (() -> Void)? = nil
 
+    private var review: NeedsYouReviewState { agentsWindow?.projectRunReview(for: projectKey ?? path) ?? previewReview }
+    private var listed: [RunContent] { runs + history }
+
     var body: some View {
+        if let windowFocus {
+            page(windowFocus.projectRunDetails)
+        } else {
+            WindowFocusHolder { page($0.projectRunDetails) }
+        }
+    }
+
+    private func page(_ focus: WindowFocusScope) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
+        let state = review
+        let shown = state.selectedID.map { _ in NeedsYouReviewLayout.shown(state.mode, width: width) }
+        return overview(state, focus: focus)
+            .modifier(NetworkApprovalRowReturn(returnTo: state.returnTo, listed: listed.map(\.id),
+                                               isCovered: shown != nil, rows: focus, voiceOver: $spokenRun))
+            .disabled(shown != nil)
+            .accessibilityHidden(shown != nil)
+            .overlay(alignment: .topLeading) {
+                if let shown, let id = state.selectedID {
+                    HStack(spacing: 0) {
+                        if shown == .aside {
+                            compactList(selected: id).frame(width: NeedsYouReviewLayout.listWidth)
+                            ThemeRule(vertical: true)
+                        }
+                        inspector(id: id, shown: shown, width: width)
+                    }
+                    .frame(width: width)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .background(theme.color.window.color)
+                }
+            }
+    }
+
+    private func overview(_ state: NeedsYouReviewState, focus: WindowFocusScope) -> some View {
         WorkspacePage {
             PageHeader(kicker: "Project", title: name, subtitle: path) {
                 Button(action: startCoordinator) { Label("Start coordinator", systemImage: "plus") }
@@ -394,11 +440,13 @@ struct ProjectPage: View {
                 } else {
                     VStack(spacing: 0) {
                         if let lead = runs.first {
-                            CoordinatorSummary(run: lead, open: { openRun(lead) }, openWorker: { openWorker(lead, $0) })
+                            CoordinatorSummary(run: lead, open: { openRun(lead) }, openWorker: { openWorker(lead, $0) },
+                                               details: details(lead, selected: state.selectedID, focus: focus))
+                                .modifier(NeedsYouRowReveal(id: returnReveal(lead, state)))
                         }
                         ForEach(runs.dropFirst()) { run in
                             Hairline()
-                            CoordinatorRow(run: run) { openRun(run) }
+                            runRow(run, state: state, focus: focus)
                         }
                     }
                     .panelSurface()
@@ -411,7 +459,7 @@ struct ProjectPage: View {
                 VStack(spacing: 0) {
                     ForEach(Array(history.enumerated()), id: \.element.id) { index, run in
                         if index > 0 { Hairline() }
-                        CoordinatorRow(run: run) { openRun(run) }
+                        runRow(run, state: state, focus: focus)
                     }
                 }
                 .panelSurface()
@@ -445,6 +493,117 @@ struct ProjectPage: View {
                 .font(.system(size: 12)).foregroundStyle(.inkSecondary)
             }
         }
+    }
+
+    private func runRow(_ run: RunContent, state: NeedsYouReviewState, focus: WindowFocusScope) -> some View {
+        CoordinatorRow(run: run, open: { openRun(run) }, details: details(run, selected: state.selectedID, focus: focus))
+            .modifier(NeedsYouRowReveal(id: returnReveal(run, state)))
+    }
+
+    private func details(_ run: RunContent, selected: String?, focus: WindowFocusScope? = nil) -> ProjectRunDetailsButton {
+        ProjectRunDetailsButton(run: run, isSelected: selected == run.id, focus: focus.map { ($0, $spokenRun) }) {
+            openDetails(run.id)
+        }
+    }
+
+    private func returnReveal(_ run: RunContent, _ state: NeedsYouReviewState) -> String? {
+        guard let target = state.returnTo, target.id == run.id else { return nil }
+        return "project-run-return-\(run.id)-\(target.token)"
+    }
+
+    private func update(_ change: (inout NeedsYouReviewState) -> Void) {
+        var next = review
+        change(&next)
+        if let agentsWindow {
+            agentsWindow.setProjectRunReview(next, for: projectKey ?? path)
+        } else {
+            previewReview = next
+        }
+    }
+
+    private func openDetails(_ id: String) {
+        guard review.selectedID != id, listed.contains(where: { $0.id == id }) else { return }
+        update { $0.open(id) }
+    }
+
+    private func compactList(selected: String) -> some View {
+        WorkspacePage {
+            PageHeader(kicker: "Project", title: name) { EmptyView() }
+        } content: {
+            if !runs.isEmpty { compactBand("Running coordinators", rows: runs, selected: selected) }
+            if !history.isEmpty { compactBand("Earlier runs", rows: history, selected: selected) }
+        }
+    }
+
+    private func compactBand(_ title: String, rows: [RunContent], selected: String) -> some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            SectionHeading(title: title) { MetaText(text: Self.count(rows.count)) }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { offset, run in
+                    if offset > 0 { ThemeRule() }
+                    HStack(spacing: Space.s) {
+                        Button { openRun(run) } label: {
+                            VStack(alignment: .leading, spacing: Space.xs) {
+                                Text(run.title).themeType(theme.type.name)
+                                    .foregroundStyle(.theme(\.color.foreground))
+                                    .lineLimit(2)
+                                Text(run.status.label).themeType(theme.type.sub)
+                                    .foregroundStyle(.theme(\.color.secondary))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(run.title), \(run.status.label). Open coordinator.")
+                        details(run, selected: selected)
+                    }
+                    .padding(.horizontal, Space.m)
+                    .padding(.vertical, Space.s)
+                    .modifier(ShellSelectable(isSelected: selected == run.id))
+                    .modifier(NeedsYouRowReveal(id: selected == run.id ? "project-run-selected-\(run.id)" : nil))
+                }
+            }
+            .themePanel()
+        }
+    }
+
+    private func inspector(id: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let run = listed.first { $0.id == id }
+        let link = run.flatMap { ProjectRunFacts.link(to: $0.id) }
+        return VStack(alignment: .leading, spacing: 0) {
+            NeedsYouReviewBar(shown: shown, mode: review.mode, offersAside: NeedsYouReviewLayout.fitsAside(width: width),
+                             link: link, origin: name, identifier: "project-run-review", subject: "run") { action in
+                switch action {
+                case .close: update { $0.close(rows: listed.map(\.id)) }
+                case .setMode(let mode): update { $0.setMode(mode) }
+                case .copy(let address): ProjectRunFacts.copy(address)
+                case .answer, .choose, .openSource: break
+                }
+            }
+            ThemeRule()
+            ScrollView(.vertical) {
+                Group {
+                    if let run {
+                        ProjectRunInspector(run: run, remote: agentsWindow?.showsRemoteRunPaths ?? false,
+                                            openRun: { openRun(run) }, openWorker: { openWorker(run, $0) })
+                    } else {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            ThemeHeading(text: "Run no longer listed").accessibilityAddTraits(.isHeader)
+                            NeedsYouFactList(facts: [NeedsYouFact(label: "Run ID", value: id, isData: true)])
+                        }
+                    }
+                }
+                .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                .padding(theme.space.pageInset)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .id(id)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(run.map { "Details of \($0.title)" } ?? "Run no longer listed")
+        .accessibilityIdentifier("project-run-review")
     }
 
     private static func count(_ runs: Int) -> String { runs == 1 ? "1 run" : "\(runs) runs" }

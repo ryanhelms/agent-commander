@@ -158,6 +158,65 @@ struct ConnectionTimeline: View {
     }
 }
 
+// MARK: - Recovery
+
+/// A setup step that failed, in two sentences: what happened, then the one thing to do about it.
+/// `output` is what the tool itself printed (agentctl, a harness's command), kept as it was sent.
+struct SetupRecovery: Equatable {
+    let problem: String
+    /// Names the one action that retries: a button in the same region, or the page's Refresh.
+    let next: String
+    var output: String? = nil
+    var tone: Tone = .failure
+
+    /// What VoiceOver reads for the two sentences.
+    var spoken: String { "\(problem) \(next)" }
+
+    /// A message of ours is a lead sentence, then the tool's own reason ("Couldn’t start the
+    /// sign-in. No such session."). The lead stays a sentence; the rest is output.
+    static func split(_ message: String) -> (lead: String, rest: String?) {
+        guard let separator = message.range(of: ". ") else {
+            return (message.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        }
+        let lead = message[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) + "."
+        let output = String(message[separator.upperBound...])
+        return (lead, output.isEmpty ? nil : output)
+    }
+}
+
+/// A recovery in place (molecule): a 2 pt rule in the state's ink, the two sentences, then the
+/// tool's output in the output well, which keeps its own height and scroll. It holds no button:
+/// the region it sits in has the one action the second sentence names.
+struct RecoveryNote: View {
+    let recovery: SetupRecovery
+    /// The most output lines shown before the well scrolls.
+    var outputLines = 6
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Rectangle().fill(.theme(recovery.tone.role)).frame(width: theme.line.selectedMarker > 0 ? theme.line.selectedMarker : 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.s) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(recovery.problem).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
+                    Text(recovery.next).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(recovery.spoken)
+                if let output = recovery.output, !output.isEmpty {
+                    ThemeOutputWell(text: output, lines: outputLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 // MARK: - Connect a workspace
 
 struct SetupHost: Identifiable, Equatable {
@@ -1350,8 +1409,8 @@ struct OperationDetailPage: View {
 
 // MARK: - Preferences
 
-/// The Preferences page: a header, then the sections the system plugins contribute, in the
-/// registry's order (ShellPreferences.swift). The page names no section.
+/// The Preferences page: a header with a jump menu, then the sections the system plugins
+/// contribute in registry order (ShellPreferences.swift). The page names no section.
 struct PreferencesPage: View {
     let context: PreferencesContext
     /// The sections drawn, in order. Nil draws whatever the system plugins register.
@@ -1378,27 +1437,63 @@ struct PreferencesPage: View {
     }
 
     /// The sections that have something to draw now, each with its view.
-    private var drawn: [(id: String, view: AnyView)] {
+    private var drawn: [(id: String, title: String, view: AnyView)] {
         (sections ?? ContributionRegistry.system.preferenceSections).compactMap { section in
-            section.build(context).map { (section.id, $0) }
+            section.build(context).map { (section.id, section.title, $0) }
         }
     }
 
     var body: some View {
-        WorkspacePage {
-            PageHeader(kicker: "WORKSPACE / SETTINGS", title: "Preferences",
-                       subtitle: context.showsRecording
-                           ? "Set how Commander looks, presents pending decisions and records project activity."
-                           : "Set how Commander looks and how it presents pending decisions.") {
-                if let openAppSettings = context.openAppSettings {
-                    Button("Launch settings…", action: openAppSettings).buttonStyle(ThemeButtonStyle())
-                        .help("Open Agent Commander’s Settings window (⌘,)")
+        let sections = drawn
+        ScrollViewReader { reader in
+            WorkspacePage {
+                PageHeader(kicker: "WORKSPACE / SETTINGS", title: "Preferences",
+                           subtitle: context.showsRecording
+                               ? "Set how Commander looks, presents pending decisions and records project activity."
+                               : "Set how Commander looks and how it presents pending decisions.") {
+                    if sections.count > 1 {
+                        sectionNavigation(sections.map { section in
+                            ShellMenuCommand(id: section.id, title: section.title) {
+                                reader.scrollTo(section.id, anchor: .top)
+                            }
+                        })
+                    }
+                    if let openAppSettings = context.openAppSettings {
+                        Button("Launch settings…", action: openAppSettings).buttonStyle(ThemeButtonStyle())
+                            .help("Open Agent Commander’s Settings window (⌘,)")
+                    }
+                }
+            } content: {
+                ForEach(sections, id: \.id) { section in
+                    VStack(alignment: .leading, spacing: theme.space.sectionGap) {
+                        section.view
+                    }
+                    .id(section.id)
                 }
             }
-        } content: {
-            ForEach(drawn, id: \.id) { $0.view }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: theme.id)
+    }
+
+    private func sectionNavigation(_ commands: [ShellMenuCommand]) -> some View {
+        let title = "Jump to section"
+        let shape = theme.controlShape
+        return HStack(spacing: Space.s) {
+            Text(title)
+            Image(systemName: "chevron.down")
+                .font(.system(size: theme.type.label.size, weight: .semibold))
+        }
+        .themeType(theme.pageType.control)
+        .foregroundStyle(.theme(\.surface.controlInk))
+        .padding(.horizontal, Space.m + 2)
+        .frame(height: theme.space.controlHeightLarge)
+        .background(theme.surface.controlFill.style, in: shape)
+        .overlay { shape.strokeBorder(.theme(\.surface.controlEdge)) }
+        .accessibilityHidden(true)
+        .overlay {
+            ShellCommandPullDown(label: title, value: "", identifier: "preferences-section-navigation", commands: commands)
+        }
+        .fixedSize()
     }
 }
 

@@ -67,6 +67,32 @@ Window sessions supply their toolbar items, readouts, environment values, and sh
 
 A contributed sheet can bind dismissal to its own presentation identity. Harnesses captures the original session and endpoint-scoped action, then handles dismissal through the lifecycle of that sheet’s content. A delayed callback for one presentation cannot end another service’s session. Plugins keep slot dismissal. The contribution tests exercise both paths. [Surface host](../../Sources/AgentCommander/ShellWindowSurfaces.swift) · [Harnesses sheet](../../Sources/AgentCommander/HarnessSystemPlugin.swift) · [Contribution tests](../../Tests/AgentCommanderTests/WindowSurfaceTests.swift)
 
+## Exact Network approval and Teams Knowledge reviews
+
+The Network and Teams system plugins translate their own URLs into `CommanderOpenRequest` through `NetworkApprovalLink` and `TeamsKnowledgeLink`. An approval address carries a server and an approval ID. A Knowledge address carries a server, item ID and optional version. Both decoders reject extra keys. Forwarding the request to the existing router selects the target and grants no authority. An accepted link keeps its target while the selected page loads the visible catalog. A missing or inaccessible item goes from Looking to Not found and offers no action. Each open has an independent request generation, so a previous wait cannot settle the current link.
+
+The existing page selection holds the item, its Beside or Full presentation, and the row to restore on close. Approval and Knowledge rows use the cockpit's `WindowFocus`. Back, Close and Escape return focus by exact row ID. Approval decisions pass through `NetworkPageActions` and `NetworkAnswerQueue`. The send-time guard checks that the approval is still waiting and has not expired. The existing result state drops duplicate presses while a decision runs.
+
+Knowledge holds the version in `TeamsPagesSelection`. The page reads versions only for a listed item. A retry is scoped to the open item and keeps the requested version. Install is disabled while a named version is unavailable. The confirmation names the selected version, and the action rereads versions and confirms that target before installation. The existing network model still checks permissions.
+
+Network Hand-offs reuses the same Adapter and Command. `NetworkHandoffLink` translates `agentcommander://network/handoffs?server=<id>&handoff=<id>` and the Network plugin's one `open(urls:)` forwards the last Network link, approval or hand-off, to the router. An accepted link moves only the window's route to that hand-off and records it as linked. The page reads it from the person's own sent list on the named server, so a hand-off someone else sent reads exactly as a missing one: Looking, then Not found, with the link's two IDs and no action. Check status, Get result, Apply and Post stay the inspector's buttons with their existing confirmations. `NetworkPagesSelection.handoffReview` holds Beside or Full per request and the row to restore; the rows are `WindowFocus.handoffRows`. Status: implemented; the build, the tests and the native check are still to run. `NetworkHandoffLinkTests` covers the codec, the router, the wait and the return row.
+
+Threads uses the existing window router for `agentcommander://network/threads?server=<id>&thread=<id>`. A linked thread waits for the named relay's visible thread list, bound to the authenticated viewer. Only an exact listed request opens the existing Beside or Full review and reads the thread. An unresolved link shows a status without offering comment actions. The URL holds only the server and request IDs. `NetworkThreadLinkTests` and `NetworkThreadReviewTests` cover the link and viewer-scoped thread opening.
+
+Fan-out uses the same window router and waits on the authenticated viewer’s sent list on the link’s named relay. Its comparison is the existing feature-owned review, with child and winner actions still guarded by the listed request and current viewer. The link carries only relay and request IDs. `NetworkFanoutLinkTests` and `NetworkFanoutReviewTests` exercise the codec and list boundary.
+
+Audit links identify a resource on a relay. A cold link can wait for the current viewer’s resource list. The window reads the existing filtered Audit query only for a listed target, keeps the viewer scope through retries, and discards records from a superseded read. The resource toolbar and listed log rows copy the canonical address. `NetworkAuditLinkTests` and `NetworkAuditScopeTests` cover the codec and read scope.
+
+Shared grant links use the existing router and viewer-scoped resource review. The window binds to the listed grant on the named relay, then shows that grant inside its resource review. The row and review copy the exact address. Revoke still uses the existing confirmation and verifies that the linked grant and viewer remain selected. `NetworkGrantLinkTests` and `NetworkSharedReviewTests` exercise the codec and viewer scope.
+
+Groups and Hosts use the existing window router and the exact relay-scoped review key. A linked group requires a group list read for the current relay session and account. Linked hosts resolve against that session’s current resources and offers. Links retain their original viewer, copy the exact address, and arm neither a group confirmation nor a hosted command. `TeamsReviewLinkTests` covers the codec and account binding.
+
+Workspace links wait in a Teams place that appears only for the link. The current viewer’s relay-scoped list must contain the workspace before the window selects its own place. Board cards load in that workspace with the same viewer scope. Links carry workspace, band and card identity only. `TeamsWorkspaceLinkTests` covers the codec, cold navigation and the scoped board read.
+
+People uses the same Adapter and Command. `PeopleFriendLink` reads exactly one server and one handle through `CommanderLinkQuery`. The People plugin sends the request to the window router, and the page resolves it against the visible friends for the named server. The typed target keeps a friend separate from an incoming request and distinguishes the same handle on two servers. The window keeps review mode per target. A missing or hidden friend has only the link’s values and no actionable detail. The listed friend’s Share button uses the existing grant form. `PeopleFriendLinkTests` covers cold/warm dispatch, exact server scope and independent waits. Implemented, with native checks tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
+`NetworkApprovalLinkTests`, `TeamsKnowledgeLinkTests`, and the review focus tests cover these transitions. The signed fixture verified cold and warm opens, exact keyboard return, unavailable state and version Retry. Verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## Phase 5 workspace overlays and keyboard focus
 
 The workspace window owns one keyboard focus target. Feature scopes address a target by plugin and key. The window remembers where to return focus separately from the control currently receiving it. A reply inside a pane returns to that pane. Replies in the drawer or stack use the previous workspace target, which can be a remote tile. The floating request panel is a separate native window and owns its own keyboard focus.
@@ -74,6 +100,84 @@ The workspace window owns one keyboard focus target. Feature scopes address a ta
 The Needs You page binds the same window target. Its rows and its review's free-form reply field each use a scope of their own, keyed by the full request ID, so neither is read as a workspace reply. The list still decides when a closed review returns the keyboard to a row. It drops a waiting return when the page leaves, because the window's target outlives the page. VoiceOver focus stays the list's and the review's own state. A page drawn alone in a preview, render or test gets a `WindowFocusHolder`; the live shell always hands its target down. Source: `NeedsYouPage.swift`, `NeedsYouReview.swift`, `ShellWindowFocus.swift`. Test: `NeedsYouReviewFocusTests`. Status: implemented, native walkthrough pending.
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
+
+## Preferences section navigation
+
+Preferences keeps its stacked sections in contribution order. Each section supplies a navigation title with its stable contribution ID. The page uses the same visible sections for the stack and the native Jump to section menu. Selecting an item scrolls to its section without changing a preference.
+
+Source: `ShellPreferences.swift` and `SetupPages.swift`. Regression evidence: `PreferenceSectionsTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
+## Teams Admin section reads
+
+Policy, membership requests and the member/device roster start together and publish separately. The window holds independent policy and roster reads by relay and signed-in account, with a generation for each read. Only the matching, newest response can change that section. The existing membership poll reports its scoped load state to Admin, clears rows when the read fails and discards an older read once the relay confirms a decision. Its route and decision commands are unchanged. Retry reads only its named section. Policy and roster can show their last read values while their controls wait for a successful read. A policy refresh updates untouched fields of the current account’s draft and leaves local edits in place. Changing server or account dismisses the old policy draft and confirmation.
+
+Source: `TeamsPagesLive.swift`, `TeamsPagesModel.swift`, `TeamsPagesTools.swift`, `MultiplayerMembershipRequests.swift`. Regression evidence: `TeamsAdminReadTests` and `MembershipRequestAdminTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
+## Owner Network operation activity
+
+The owner workspace feed supplies Network operation lifecycle evidence alongside the runs from the same revision. Pretty uses it only for the exact local coordinator, run and operation named by its call. It displays the typed aggregate state without carrying individual receipts into the background line. Missing, degraded, malformed or ambiguous records leave the existing call and receipt display. Processing stops spinning when the observation ages out and reads as last known. Older services and remote views retain their existing receipt display.
+
+## Bounded Invite and Share forms
+
+Invite and Share keep their existing Network hosts inside a bounded inspector. Their fields scroll within the form and the existing footer keeps the actions in reach. The host keeps the same draft and reports refusals through the existing confirmation and action flow.
+
+## Network Directory review
+
+Network Directory reviews the exact relay and offered resource beside the list or in Full. Watch and the other existing composers stay with that review. Closing a composer keeps the resource selected, and closing the review returns focus to its row. An unavailable offer exposes no resource actions. A hosted result cannot replace the current selection or close a different resource’s composer.
+
+## Network Shared review
+
+Shared reviews a listed resource beside its collection or in Full, with a remembered layout and keyboard return to the exact relay and resource row. The resizable aside retains its own scroll. The grant form returns to the same review. Revoke names its grant and checks that the current relay account and listed resource still match before sending.
+
+## Network Fan-out review
+
+Fan-out reviews the exact sent request beside its list or in Full, keeps the layout for each request and returns focus to its listed row. The dedicated window reads the current relay account’s sent list, including a just-confirmed send while the list catches up. Winner selection and opening a child thread require the current Fan-out and its exact child. The tray keeps its existing sent view.
+
+## Network Threads review
+
+Threads opens the exact relay and request from the authenticated account’s Threads list. Each thread remembers its Beside or Full view. Closing returns focus to the listed row. A new Consult opens after its receipt appears in that same list. Thread details, drafts and deferred actions stay bound to the selected relay, account and request. Refresh keeps the latest readable list for the same account, and the relay comment action checks the selection again before dispatch.
+
+## Teams Board review
+
+Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.
+
+## Claims from Teams Combined view
+
+Selecting a claim in Combined view uses the workspace’s current listed claim. A card claim opens the listed card on the Board. Other claims, and claims whose card has left the Board, open the same workspace’s Claims band and reveal the exact row. The action only changes the review selection.
+
+## Teams Groups review
+
+Teams Groups reviews the exact group and relay beside its compact list or in Full. The window remembers the mode per group and returns focus to its listed row when closed. An unavailable group shows the reviewed IDs while the detail is open. Group creation and membership actions use the existing form and confirmations.
+
+## Teams Hosts review
+
+Teams Hosts reviews a listed lent or offered host beside the compact tables or in Full. The window remembers the mode per host and keeps the same run form mounted while the layout changes. Back, Close, Escape and the form’s Cancel return focus to the exact host row while it remains listed. The Host inspector and existing Run, Request and Share actions keep their authorities.
+
+## Teams Directory search
+
+`TeamsPagesState` binds each read to a submitted query, relay and signed-in account. A generation counter holds only the newest answer, including a repeated query. Changing the selected relay invalidates the old generation. The live boundary checks the relay and account before and after its read, and the page displays results only for the current scope. The same-account, same-relay last success stays in the search state as a distinct snapshot and is marked as earlier results on failure. Retry uses the failed request and leaves the current draft field alone. The selected result’s endorsement and access actions keep their existing authorities. Endorsement completion updates its own search snapshot without replacing a newer failure or draft.
+
+Teams Directory shows the selected resource from those results beside the compact list or in Full. The window remembers each resource’s layout. Close, Back and Escape return focus to the exact row when the current results still list it. The search page stays mounted and keeps its draft and scroll. Earlier results remain available for review after a failed search.
+
+Source: `TeamsPagesModel.swift`, `TeamsPagesLive.swift`, `TeamsPagesTools.swift`, `TeamsPagesPreview.swift`. Regression evidence: `TeamsDirectorySearchTests` controls the reply order and covers cross-server and account changes, Retry and a stale row’s endorsement. Native checks are tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
+## Project run details
+
+The Agents system plugin supplies the window session and exact navigation key through its project page contribution. Within that session, each project has a selected run and per-run presentation. The state lives for the window and is scoped to the selected service. A reconnect keeps it, while switching services drops the previous selection and presentation. The inspector reads the named run from the project’s current list; if it leaves the list, only its selected ID remains. The overview stays mounted underneath the detail so its scroll and exact Details focus can return. Both presentations use the Needs You review bar, width rule, fact lines and existing row return modifier. The row, Open coordinator and Open worker use the project’s existing wall actions, and Copy link uses the existing wall address. The global run chooser is a separate surface.
+
+Source: `WorkspacePages.swift`, `WorkspaceOrganisms.swift`, `AgentsProjectRunDetails.swift`, `AgentsStore.swift`, `AgentsSystemPlugin.swift`. Regression evidence: `ProjectRunDetailsTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
+## New run draft retention
+
+The New run form's fields are window presentation state (`CockpitPresentationState.newRunDraft`), a Memento the form writes on each change through `keep` and reads when it opens. Nothing stores them: they last for the window in this launch. `composeRun` is the one place the form opens. It gives the kept fields back only for the same service and the same project (catalog ID; a directory draft only for a directory draft). With no catalog ID, opening the ordinary New run form keeps the draft whatever directory it would suggest, and Open folder keeps it only for the same directory: a different folder named there is a different project and gets a clean form with a new `newRunFormID`. Any other service or project gets a clean form and the kept fields are dropped, so a draft is never shown or sent elsewhere. Cancel and a started run discard the fields. A form nobody wrote in is not kept, so it still opens on the open run's directory.
+
+A service is identified by the exact `destination` of the `CommanderHostEntry` in use, nil for this Mac. `CockpitScreen.activeEndpoint` reads it from the existing Hosts context; the context's `serviceName` is a display string and identifies nothing. The Hosts extraction and the endpoint services are unchanged. When `activeEndpoint` changes, `serviceEndpointChanged` closes the form and drops its fields. The change is observed after a render, so each start also checks `showsNewRunForm` first and throws `CancellationError` when the form is not the one showing or its endpoint is not the one in use; the form already reads that as nothing started.
+
+Each clean opening and each discard gives the fields a new `newRunFormID`. The form's closures carry the number they were built with. `keepNewRunDraft` and `finishNewRun` (Cancel, and a started run) ignore an earlier number, so a form whose start was still in flight cannot write to, close or clear a later draft. The folder registration callback compares the endpoint it started on with the one in use and drops a stale answer.
+
+The operation ID is kept with the fields, so sending the same fields again, also after leaving and returning, is the same operation. Any change to what the start request carries (run name, task, directory or harness) replaces it.
+
+No endpoint or runner changed. A direct state transition was enough; no durable store or per-project map was added. Source: `CockpitView.swift` (`composeRun`, `showsNewRunForm`, `keepNewRunDraft`, `finishNewRun`, `serviceEndpointChanged`, `activeEndpoint`, `requireCurrentForm`, `register(folder:)`), `RunViews.swift` (`NewRunDraft`, `NewRunView.keep`, `edited`). Test: `NewRunDraftTests`. Verified in 50 focused tests and in the signed isolated app at `c77edd1`. The title and task survived navigation, and Cancel cleared both.
 
 ## Phase 5 window service ownership
 

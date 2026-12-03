@@ -291,6 +291,7 @@ import Testing
         pages.actions.postComment()
         #expect(state.content.thread.value?.comments.last?.text == "Ship it." && state.comment.isEmpty)
 
+        pages.actions.openFanout("fo-1", Self.studio)
         pages.actions.chooseWinner("fo-1-b", "fo-1", Self.studio)
         #expect(state.content.winner(of: "fo-1", on: Self.studio) == "fo-1-b")
         pages.actions.chooseWinner("fo-1-b", "fo-1", Self.studio)

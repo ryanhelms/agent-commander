@@ -198,6 +198,11 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
     /// The aside the row opens, by width key, and the row button's stable identifier. A row with
     /// one gets the keyboard back when its aside closes (`pageAsideOpener`).
     var opener: (widthKey: String, id: String)? = nil
+    /// The row button's leaf in the keyboard focus of the window that draws the table, and where
+    /// VoiceOver's focus on it is kept. A row with one is a focus target whether or not the
+    /// system's keyboard navigation is on, so what it opened can hand the keyboard back to it;
+    /// Space and Return open it again.
+    var focus: (scope: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding, key: String)? = nil
     @ViewBuilder var cells: Cells
     @ViewBuilder var verbs: Verbs
 
@@ -206,6 +211,19 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
             if let select, let opener {
                 selectButton(select)
                     .pageAsideOpener(widthKey: opener.widthKey, id: opener.id, isOpen: isSelected, open: select)
+            } else if let select, let focus {
+                selectButton(select)
+                    // A plain button takes the keyboard only while the system's keyboard navigation
+                    // is on. This makes the row a focus target always, so focus can be set on it.
+                    .focusable(true, interactions: [.activate, .edit])
+                    .focused(focus.scope, equals: focus.key)
+                    .accessibilityFocused(focus.voiceOver, equals: focus.key)
+                    // Opening the same row twice changes nothing, so the button's own key handling
+                    // and this one can both run.
+                    .onKeyPress(keys: [.space, .return]) { _ in
+                        select()
+                        return .handled
+                    }
             } else if let select {
                 selectButton(select)
             } else {
@@ -241,8 +259,9 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
 
 extension ShellTableRow where Verbs == EmptyView {
     init(isSelected: Bool = false, spoken: String, hint: String = "Opens the detail", select: (() -> Void)? = nil,
+         focus: (scope: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding, key: String)? = nil,
          @ViewBuilder cells: () -> Cells) {
-        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, cells: cells) { EmptyView() }
+        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, focus: focus, cells: cells) { EmptyView() }
     }
 }
 

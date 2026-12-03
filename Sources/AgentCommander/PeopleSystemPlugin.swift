@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Values (the People system plugin).
@@ -55,8 +56,12 @@ struct PeopleSystemPlugin: CommanderSystemPlugin {
     /// add-server page, filled in from the link. The join flow takes every address of the scheme,
     /// so only a join link is handed to it: any other would read as a broken invite.
     @MainActor func open(urls: [URL]) {
-        guard let invite = CommanderExternalLink.first(in: urls).invite else { return }
-        MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
+        if let invite = CommanderExternalLink.first(in: urls).invite {
+            MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
+        }
+        if let request = PeopleFriendLink.request(in: urls) {
+            CommanderWindowRouter.shared.open(request)
+        }
     }
 }
 
@@ -155,4 +160,61 @@ struct PeopleNavigationInput: Equatable {
 
 extension WindowSessions {
     var peopleSession: PeopleWindowSession? { session(PeopleWindowSession.self, for: PeopleSystemPlugin.pluginID) }
+}
+
+// MARK: - Exact friend links
+
+/// Identifies one friend on one server, by their handle there: the only ID a person has. It opens
+/// the friend where they are listed and carries no action or authority.
+struct PeopleFriendLink: Equatable, Sendable {
+    private static let location = "people/friends"
+    private static let serverKey = "server"
+    private static let personKey = "person"
+
+    let server: String
+    let handle: String
+
+    /// Nil when either value is not one a link may carry (`NeedsYouRequestLink`'s rule: not empty,
+    /// 1,024 bytes at most, no space at either end, no control character).
+    init?(server: String, handle: String) {
+        guard NeedsYouRequestLink(id: server) != nil, NeedsYouRequestLink(id: handle) != nil else { return nil }
+        self.server = server
+        self.handle = handle
+    }
+
+    init?(url: URL) { self.init(address: url.absoluteString) }
+
+    /// The link an address names, or nil. The whole address is rejected for another host or path,
+    /// an extra path segment, user info, a port, a fragment, an unknown or repeated key, a missing
+    /// or empty value, or malformed percent-encoding. Each value is decoded once.
+    init?(address: String) {
+        guard let values = CommanderLinkQuery.parse(address, location: Self.location, keys: [Self.serverKey, Self.personKey]),
+              let server = values[Self.serverKey], let handle = values[Self.personKey] else { return nil }
+        self.init(server: server, handle: handle)
+    }
+
+    /// The canonical address with the server before the person.
+    var url: URL? {
+        CommanderLinkQuery.url(location: Self.location, values: [(Self.serverKey, server), (Self.personKey, handle)])
+    }
+
+    /// The request the link opens: People, with that friend in review. It is marked as a link, so
+    /// the friend is kept on a cold start and the page says when nothing lists them.
+    var request: CommanderOpenRequest {
+        CommanderOpenRequest(place: NetworkPlace.people, server: server, item: .person(handle: handle), isLink: true)
+    }
+
+    /// The request of the last friend link in the list. Launch Services may deliver several
+    /// addresses at once; opening a page twice shows the second.
+    static func request(in urls: [URL]) -> CommanderOpenRequest? {
+        urls.compactMap { PeopleFriendLink(url: $0)?.request }.last
+    }
+
+    /// Writes the link to the pasteboard, as "Copy link" and "Copy Link to Friend" do. Nothing is
+    /// written for values a link may not carry.
+    @MainActor
+    static func copy(_ address: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(address, forType: .string)
+    }
 }

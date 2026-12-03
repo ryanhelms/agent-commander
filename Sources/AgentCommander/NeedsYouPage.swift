@@ -504,7 +504,8 @@ struct NeedsYouRowReveal: ViewModifier {
     let id: String?
 
     func body(content: Content) -> some View {
-        if let id { content.shellRevealed(id) } else { content }
+        // Keep the row mounted when the return publishes its reveal target.
+        content.shellRevealed(id)
     }
 }
 
@@ -582,9 +583,14 @@ struct NeedsYouPage: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: theme.motion.travel)))
             }
         }
-        .overlay {
+        // The full list keeps its least width, which can be more than the canvas holds; it then runs
+        // past the canvas's trailing edge. The full view takes the canvas's own width, so its title,
+        // bar and answer wrap and end inside what is shown.
+        .overlay(alignment: .topLeading) {
             if shown == .full, let subject {
-                panel(subject, shown: .full, review, width: width, focus).transition(.opacity)
+                panel(subject, shown: .full, review, width: width, focus)
+                    .frame(width: width)
+                    .transition(.opacity)
             }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: shown)

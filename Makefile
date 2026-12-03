@@ -160,7 +160,7 @@ test-native test-native-ci test-native-focus:
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|AgentsWindowSessionTests|CommanderHostsTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|WebPanelHostTests'; \
+		isolated_suites='AdapterUpdateFeedTests|AgentsWindowSessionTests|CommanderHostsTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|NetworkAuditScopeTests|TeamsAdminConfirmationTests|TeamsDirectorySearchTests|TeamsKnowledgeConfirmationTests|WebPanelHostTests'; \
 		swift test "$$@" --skip "$$isolated_suites"; \
 		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
 	fi; \
