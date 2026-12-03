@@ -559,7 +559,7 @@ func TestMutationWitnessEnableCancellationAfterCommit(t *testing.T) {
 }
 
 func TestMutationWitnessRequestFailuresKeepAdmission(t *testing.T) {
-	c, _, runtime, evidence, request, mutation := witnessFixture(t)
+	c, _, runtime, _, request, mutation := witnessFixture(t)
 	if err := c.Reconcile(context.Background(), &fixtureReconciler{}); err != nil {
 		t.Fatal(err)
 	}
@@ -608,6 +608,13 @@ func TestMutationWitnessRequestFailuresKeepAdmission(t *testing.T) {
 		t.Fatalf("stale mutation: %v", err)
 	}
 	check("after stale mutation")
+}
+
+func TestMutationWitnessEvidenceCancellationRequiresReconciliation(t *testing.T) {
+	c, _, runtime, evidence, request, _ := witnessFixture(t)
+	if err := c.Reconcile(context.Background(), &fixtureReconciler{}); err != nil {
+		t.Fatal(err)
+	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
@@ -615,8 +622,12 @@ func TestMutationWitnessRequestFailuresKeepAdmission(t *testing.T) {
 	evidence.beforeCallback = func() { close(entered); <-release }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { _, err := c.Evaluate(ctx, runtime, request); done <- err }()
+	type result struct {
+		decision authorization.Decision
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() { decision, err := c.Evaluate(ctx, runtime, request); done <- result{decision, err} }()
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
@@ -624,13 +635,22 @@ func TestMutationWitnessRequestFailuresKeepAdmission(t *testing.T) {
 	}
 	cancel()
 	unblock()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled request: %v", err)
+	got := <-done
+	if got.decision.Outcome != authorization.Deny || !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, authorization.ErrUnavailable) {
+		t.Fatalf("canceled evidence: %+v %v", got.decision, got.err)
 	}
 	evidence.mu.Lock()
 	evidence.beforeCallback = nil
 	evidence.mu.Unlock()
-	check("after canceled request")
+	if decision, err := c.Evaluate(context.Background(), runtime, request); decision.Outcome != authorization.Deny || !errors.Is(err, ErrReconciliationRequired) {
+		t.Fatalf("after uncertain cancellation: %+v %v", decision, err)
+	}
+	if err := c.Reconcile(context.Background(), &fixtureReconciler{}); err != nil {
+		t.Fatal(err)
+	}
+	if decision, err := c.Evaluate(context.Background(), runtime, request); decision.Outcome != authorization.Allow || err != nil {
+		t.Fatalf("after reconciliation: %+v %v", decision, err)
+	}
 }
 
 func TestMutationWitnessEvidenceAndUncertainWriteBlockAdmission(t *testing.T) {

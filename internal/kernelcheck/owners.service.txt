@@ -56,6 +56,7 @@ plugin-api/*.go                             kernel      # the contract ("Contrac
 internal/authorization/*.go                kernel      # generic authorization contract
 internal/brokertransport/*.go              kernel      # non-secret OS broker diagnostic transport
 internal/brokertransport/driver/*.go       kernel      # bounded diagnostic transport lifecycle
+cmd/commander-broker/anchorbridge/*.go     kernel      # non-secret broker anchor bridge
 internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
 internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
 internal/workspaceoperations/*.go          workspaces  # workspace operation adapters
