@@ -142,6 +142,10 @@
               },
               "label": {
                 "type": "string"
+              },
+              "kind": {
+                "enum": ["allow_once", "allow_always", "reject_once", "reject_always"],
+                "description": "Optional ACP permission option kind. Does not change the offered option ID."
               }
             },
             "required": [
@@ -4016,6 +4020,10 @@
                   },
                   "label": {
                     "type": "string"
+                  },
+                  "kind": {
+                    "enum": ["allow_once", "allow_always", "reject_once", "reject_always"],
+                    "description": "Optional ACP permission option kind. Does not change the offered option ID."
                   }
                 },
                 "required": [

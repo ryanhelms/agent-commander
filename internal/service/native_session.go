@@ -195,6 +195,17 @@ func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Reques
 type QuestionChoice struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	Kind  string `json:"kind,omitempty"`
+}
+
+// PermissionChoiceKind returns the standardized rendering hint for an ACP option.
+func PermissionChoiceKind(kind string) string {
+	switch kind {
+	case "allow_once", "allow_always", "reject_once", "reject_always":
+		return kind
+	default:
+		return ""
+	}
 }
 
 func validateChoices(choices []QuestionChoice) error {

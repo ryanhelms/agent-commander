@@ -14,8 +14,9 @@ import (
 // Commander multiplexes a workspace through AG-UI state events. Each worker
 // carries its own list of protocol messages and its original console fallback.
 type aguiMessageMetadata struct {
-	ACP        *acpprocessor.Activity   `json:"acp"`
-	ACPSources []*acpprocessor.Activity `json:"acpSources,omitempty"`
+	ACP            *acpprocessor.Activity   `json:"acp,omitempty"`
+	ACPSources     []*acpprocessor.Activity `json:"acpSources,omitempty"`
+	ProviderSignal string                   `json:"providerSignal,omitempty"`
 }
 
 // Folded tool progress and results can each point at different source records.
@@ -31,6 +32,9 @@ func (m *aguiMessage) recordSource(source *acpprocessor.Activity) {
 	meta := m.Metadata
 	previous := meta.ACP
 	meta.ACP = source
+	if previous == nil {
+		return
+	}
 	sameRecord := func(other *acpprocessor.Activity) bool {
 		return other == source || (source.Cursor != "" && other.Source == source.Source && other.Cursor == source.Cursor)
 	}
@@ -47,6 +51,24 @@ func (m *aguiMessage) recordSource(source *acpprocessor.Activity) {
 		}
 	}
 	meta.ACPSources = append(meta.ACPSources, source)
+}
+
+// Addressed replacements may change the kind of a displayed row without
+// changing its first position. An ordinary replacement clears a prior signal.
+func (m *aguiMessage) applyProviderSignal(event ConsoleEvent, baseRole string) {
+	if event.ProviderSignal != "" && event.validProviderSignal() {
+		if m.Metadata == nil {
+			m.Metadata = &aguiMessageMetadata{}
+		}
+		m.Metadata.ProviderSignal = event.ProviderSignal
+		m.Role = "system"
+	} else if m.Metadata != nil && m.Metadata.ProviderSignal != "" {
+		m.Metadata.ProviderSignal = ""
+		if m.Metadata.ACP == nil && len(m.Metadata.ACPSources) == 0 {
+			m.Metadata = nil
+		}
+		m.Role = baseRole
+	}
 }
 
 type aguiMessage struct {
@@ -125,14 +147,23 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			if index, exists := addressed[identity]; exists {
 				previous := &messages[index]
 				content := item.Text
-				if op == "append" && previous.Content != nil {
-					content = *previous.Content + content
+				if op == "append" {
+					// A final error is a bounded replacement, never the start of
+					// a new stream of text in the same block.
+					if previous.Metadata != nil && previous.Metadata.ProviderSignal != "" {
+						continue
+					}
+					if previous.Content != nil {
+						content = *previous.Content + content
+					}
 				}
 				previous.Content = &content
 				previous.recordSource(item.ACP)
+				previous.applyProviderSignal(item, message.Role)
 			} else {
 				message.Content = &item.Text
 				message.recordSource(item.ACP)
+				message.applyProviderSignal(item, message.Role)
 				addressed[identity] = len(messages)
 				messages = append(messages, message)
 			}
@@ -150,7 +181,7 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 		}
 		switch item.Kind {
 		case "text":
-			if item.Text == "" {
+			if item.Text == "" && (item.ProviderSignal == "" || !item.validProviderSignal()) {
 				continue
 			}
 			message.Content = &item.Text
@@ -174,9 +205,8 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			appendToolText(&tool.detail, item.Text)
 			if tool.call >= 0 {
 				messages[tool.call].recordSource(item.ACP)
-				if item.Name != "" {
-					messages[tool.call].ToolCalls[0].Function.Name = item.Name
-				}
+				function := &messages[tool.call].ToolCalls[0].Function
+				function.Name = revisedToolName(function.Name, item.Name)
 				continue
 			}
 			tool.call = len(messages)
@@ -206,6 +236,7 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			continue
 		}
 		message.recordSource(item.ACP)
+		message.applyProviderSignal(item, message.Role)
 		messages = append(messages, message)
 	}
 	for _, tool := range tools {

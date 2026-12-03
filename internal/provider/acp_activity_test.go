@@ -60,9 +60,9 @@ func TestLiveWireRetentionAccountsForEnvelopeAndOriginalIndependently(t *testing
 				Event: &model.Observation_TurnEnded{TurnEnded: &model.TurnEnded{Reason: "failed"}},
 				WireProvenance: &model.WireProvenance{Method: "session/prompt", IdJson: proto.String("2e+0"),
 					Kind: model.WireMessageKind_WIRE_MESSAGE_KIND_ERROR, AdditionalFieldsJson: tc.extras}}
-			raw, err := encodeLiveObservation(obs, 1024)
+			raw, retained, err := encodeLiveObservation(obs, 1024)
 			var got model.Observation
-			if err != nil || len(raw) > 1024 || protojson.Unmarshal(raw, &got) != nil || got.WireProvenance.GetIdJson() != "2e+0" {
+			if err != nil || retained == tc.omitPayload || len(raw) > 1024 || protojson.Unmarshal(raw, &got) != nil || got.WireProvenance.GetIdJson() != "2e+0" {
 				t.Fatalf("lost selected peer identity under retention limit: %v %s", err, raw)
 			}
 			if tc.omitPayload {
@@ -372,5 +372,122 @@ func TestACPNoticePreviewKeepsItsTitleAndSeverity(t *testing.T) {
 			got.ACP.NoticeSeverity != "warning" || got.ACP.Source != source || got.ACP.Cursor != obs.Cursor || !got.ACP.Valid() {
 			t.Fatalf("unexpected %s notice preview: %+v", source, got)
 		}
+	}
+}
+
+func childEvidenceObservation(harness, root, cursor, kind, raw string) *model.Observation {
+	return &model.Observation{
+		Session: &model.SessionRef{HarnessInstance: harness, SessionId: root},
+		Cursor:  cursor, TurnId: "turn",
+		Event: &model.Observation_Extension{Extension: &model.Extension{
+			Type: kind, MediaType: "application/json", Data: []byte(raw),
+		}},
+	}
+}
+
+func TestACPChildActivityCorrelatesExactScopedEvidence(t *testing.T) {
+	const harness, root, child = "private-harness", "private-root", "private-child"
+	const announcement = `{"sessionUpdate":"subagent_update","sessionId":"private-child","title":"private title","state":{"state":"running"}}`
+	announce := func(harness, root, child string) *model.Observation {
+		record := `{"sessionId":"` + root + `","update":` + strings.Replace(announcement, "private-child", child, 1) + `}`
+		obs := childEvidenceObservation(harness, root, "announcement", runtime.ACPUpdateParamsSource, record)
+		obs.SourceCursor = proto.String(obs.Cursor)
+		return obs
+	}
+	first := announce(harness, root, child)
+	publisher := newACPSourcePublisher()
+	ref := publisher.captureObservation(t.Context(), first)
+	if ref == nil {
+		t.Fatal("original announcement was not captured")
+	}
+	event := idleSourcedEvent(first, ref)
+	if event.ACP == nil || !event.ACP.Valid() || event.ACP.Cursor != first.Cursor || event.ACP.TurnID != first.TurnId ||
+		event.ACP.Child == nil || event.ACP.Child.State != "running" {
+		t.Fatalf("idle live announcement did not preserve the child and its source: %+v", event.ACP)
+	}
+	records := publisher.queue.get(nil)
+	var retained model.Observation
+	if len(records) != 1 || protojson.Unmarshal(records[0].Observation, &retained) != nil || !proto.Equal(first, &retained) {
+		t.Fatal("live original was changed or lost")
+	}
+	identity := event.ACP.Child.ID
+	for _, obs := range []*model.Observation{
+		announce("another-harness", root, child),
+		announce(harness, "another-root", child),
+		announce(harness, root, "private-child "),
+		announce(harness, root, "Private-child"),
+	} {
+		other := acpExtensionEvent(obs, "live").ACP.Child
+		if other == nil || other.ID == identity {
+			t.Fatal("distinct harness, root, or exact child ID reused the same identity")
+		}
+	}
+	for _, fixture := range []struct {
+		name, kind, raw, state string
+	}{
+		{"root announcement", runtime.ACPUpdateParamsSource, string(first.GetExtension().Data), "running"},
+		{"direct root original", "subagent_update", announcement, "running"},
+		{"descendant announcement", runtime.ACPChildUpdateSource, `{"sessionId":"private-parent","update":` + announcement + `}`, "running"},
+		{"requires action", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"requires_action"}}`, "needs_action"},
+		{"completed", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}`, "completed"},
+		{"failed", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"error","error":{"message":"private error"}}}`, "failed"},
+		{"stopped", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}`, "stopped"},
+		{"idle", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle"}}`, "idle"},
+		{"future state", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"private-future-state"}}`, "unknown"},
+		{"future stop reason", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"private-future-reason"}}`, "unknown"},
+		{"blocked refusal", runtime.ACPChildPermissionSource, `{"sessionId":"private-child","toolCall":{"title":"private title"}}`, "blocked"},
+		{"omitted state", "subagent_update", `{"sessionUpdate":"subagent_update","sessionId":"private-child","title":"private title"}`, ""},
+		{"cleared state", "subagent_update", `{"sessionUpdate":"subagent_update","sessionId":"private-child","state":null}`, "unset"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			for _, source := range []string{"live", "provider"} {
+				obs := childEvidenceObservation(harness, root, "record", fixture.kind, fixture.raw)
+				event := acpExtensionEvent(obs, source)
+				if event.ACP == nil || !event.ACP.Valid() || event.ACP.Child == nil || event.ACP.Child.ID != identity || event.ACP.Child.State != fixture.state {
+					t.Fatalf("%s activity = %+v", source, event.ACP)
+				}
+				public, err := json.Marshal(event)
+				if err != nil || strings.Contains(string(public), "private") {
+					t.Fatalf("child source material reached shared %s preview: %s, %v", source, public, err)
+				}
+			}
+		})
+	}
+}
+
+func TestACPChildActivityRejectsMalformedAndUnrelatedEvidence(t *testing.T) {
+	const announcement = `{"sessionUpdate":"subagent_update","sessionId":"private-child","title":"private title"}`
+	for _, fixture := range []struct {
+		name, kind, raw string
+	}{
+		{"other root", runtime.ACPUpdateParamsSource, `{"sessionId":"other-root","update":` + announcement + `}`},
+		{"duplicate root", runtime.ACPUpdateParamsSource, `{"sessionId":"other-root","sessionId":"root","update":` + announcement + `}`},
+		{"duplicate child", "subagent_update", `{"sessionUpdate":"subagent_update","sessionId":"other-child","sessionId":"private-child"}`},
+		{"root announces itself", "subagent_update", `{"sessionUpdate":"subagent_update","sessionId":"root"}`},
+		{"missing child", "subagent_update", `{"sessionUpdate":"subagent_update","title":"private title"}`},
+		{"bad announcement state", "subagent_update", `{"sessionUpdate":"subagent_update","sessionId":"private-child","state":42}`},
+		{"wrong announcement discriminator", "subagent_update", `{"sessionUpdate":"wrong","sessionId":"private-child","title":"private title"}`},
+		{"root state", runtime.ACPChildUpdateSource, `{"sessionId":"root","update":{"sessionUpdate":"state_update","state":"running"}}`},
+		{"missing state", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update"}}`},
+		{"ambiguous state", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","state":"running"}}`},
+		{"malformed stop reason", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"state_update","state":"idle","stopReason":42}}`},
+		{"child transcript", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"private title"}}}`},
+		{"child announces itself", runtime.ACPChildUpdateSource, `{"sessionId":"private-child","update":` + announcement + `}`},
+		{"root refusal", runtime.ACPChildPermissionSource, `{"sessionId":"root","toolCall":{"title":"private title"}}`},
+		{"ambiguous refusal", runtime.ACPChildPermissionSource, `{"sessionId":"root","sessionId":"private-child"}`},
+		{"malformed refusal", runtime.ACPChildPermissionSource, `{"sessionId":"private-child",`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			obs := childEvidenceObservation("harness", "root", "record", fixture.kind, fixture.raw)
+			for _, source := range []string{"live", "provider"} {
+				event := acpExtensionEvent(obs, source)
+				if event.ACP == nil || !event.ACP.Valid() || event.ACP.Child != nil || event.ACP.Cursor != "record" {
+					t.Fatalf("%s accepted an invalid child claim or lost the source: %+v", source, event.ACP)
+				}
+				if strings.Contains(event.Text, "private") {
+					t.Fatalf("invalid child evidence reached preview: %s", event.Text)
+				}
+			}
+		})
 	}
 }

@@ -529,12 +529,15 @@ func workerObservations(ctx context.Context, client *agentacp.Sessions, ref *mod
 					continue
 				}
 				activity := source.captureObservation(ctx, event)
-				if activity != nil {
-					entry := idleSourcedEvent(event, activity)
+				entry := idleSourcedEvent(event, activity)
+				if activity != nil || isPromptSuggestionEvent(entry) {
 					if source.v2 != nil {
 						if message, ok := acpV2Message(event, activity); ok {
 							entry = message
 						}
+					}
+					if event.GetTool() != nil {
+						projectACPToolName(&entry, observedToolDetail(event))
 					}
 					screen.line(previewText(entry.TerminalText()))
 					if entry.ACP != nil && entry.ACP.PlanIdentity != "" {
@@ -656,7 +659,8 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				}
 			}
 			portableRef := source.captureObservation(ctx, e)
-			if ext := paramsSource(e); ext != nil && portableRef == nil && ctx.Err() == nil {
+			if ext := paramsSource(e); ext != nil && portableRef == nil && ctx.Err() == nil &&
+				!isPromptSuggestionEvent(acpExtensionEvent(e, "live")) {
 				return "failed", false, errors.New("could not publish selected session update source")
 			}
 			if e.GetTurnId() != turnID {
@@ -716,6 +720,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				if values == nil || values.Key != event.ToolID {
 					values = observedToolDetail(e)
 				}
+				projectACPToolName(&event, values)
 				projectACPToolInput(&event, values, activeTools)
 				if event.Kind == "tool_result" {
 					if values == nil {
@@ -742,14 +747,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 			case e.GetExtension() != nil || typedObservation(e):
 				flushText()
 				event := acpExtensionEvent(e, "live")
-				if event.ACP == nil {
-					event.ACP = portableRef
-				} else if portableRef != nil {
-					event.ACP.Cursor = portableRef.Cursor
-				}
-				if event.ACP != nil {
-					event.ACP.TurnID = e.TurnId
-				}
+				attachACPActivityRef(&event, e, portableRef, e.TurnId)
 				s.line(event.TerminalText())
 				s.recordDetailed(event, planDetail(e, event.ACP))
 			case e.GetText() != nil && e.GetText().Speaker == model.Speaker_SPEAKER_SYSTEM:
@@ -766,15 +764,14 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				if request.RequestId == "" || len(request.Choices) == 0 {
 					return "failed", false, errors.New("provider requested an unsupported form of input")
 				}
-				choices := make([]service.QuestionChoice, 0, len(request.Choices))
-				for _, option := range request.Choices {
-					choices = append(choices, service.QuestionChoice{ID: option.Id, Label: option.Label})
-				}
+				choices := acpPermissionChoices(e)
+				approvalTool := acpApprovalTool(e, false)
 				var q service.Question
 				if err := a.requestContext(ctx, "POST", path+"/questions", map[string]any{
 					"question": request.Prompt, "choices": choices,
 					"idempotency_key": request.RequestId, "provider_turn": turnID, "provider_request": request.RequestId,
 					"provider_tool_call_id": acpPermissionToolCallID(e, false),
+					"provider_plan_digest":  acpApprovalPlanDigest(approvalTool),
 				}, &q); err != nil {
 					return "failed", false, err
 				}
@@ -782,6 +779,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 					continue
 				}
 				s.line(q.ID + " · " + q.Question)
+				recordACPApprovalTool(s, approvalTool, q, portableRef)
 				if portableRef != nil {
 					s.recordEvent(service.ConsoleEvent{Kind: "output", Text: "[Provider event: Permission requested] " + q.Question, ACP: portableRef})
 				}
