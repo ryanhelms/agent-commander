@@ -58,6 +58,22 @@ The device agent owns the tailnet adapter. It runs the local `tailscale` CLI (fo
 
 Adding a listed relay is the existing flow: the tray calls `server-probe` with the listed URL, shows the TLS fingerprint and calls `server-add` with the confirmed pin. Discovery never trusts a pin on its own.
 
+The key file is currently created in the configurable device state directory;
+a crash can leave it there, including when that directory is inside a checkout.
+This remains an open migration issue. Offline probes with synthetic data tested
+Tailscale 1.104.2 on macOS arm64 and the [official Linux arm64 container](https://github.com/tailscale/tailscale/pkgs/container/tailscale/1419784800?tag=v1.104.2): both
+read an inherited `file:/dev/fd/3` and sent the value to an isolated fake local
+API. The macOS CLI ran under a sandbox allowing only that Unix socket; the Linux
+container had no network. Neither test contacted a real daemon or account. On both platforms,
+a fake API error that echoed the input caused the CLI to echo it on stderr. In
+one Linux trial without the inherited descriptor, the CLI still made local API
+requests with unexpected nonempty key data; the descriptor's later reuse was
+not identified. These tests do not prove successful login or safe failure when
+the descriptor is lost. Replacing the file requires a verified handoff, output
+suppression or safe redaction, explicit uncertain-outcome handling, and no
+automatic disk fallback or retry. Existing orphaned key files need a separate
+identity-checked cleanup; the descriptor primitive does not remove them.
+
 ## Device side: the tray UI (frontend task)
 
 In the network tray's **Add server** sheet, built from the components in `Sources/AgentCommander/MultiplayerServers.swift` and [DESIGN.md](../DESIGN.md):
