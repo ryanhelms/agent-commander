@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"unicode/utf8"
 
 	"agentcommander/internal/agents"
 	"agentcommander/internal/agentsoperations"
@@ -100,7 +101,7 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 	runPath := "/v1/runs/" + run
 	workerPath := "/v1/workers/" + actor
 	s := mcp.NewServer(&mcp.Implementation{Name: "agent-commander", Version: "0.1.0"}, options)
-	registerCoreTools(s, c, runPath, workerPath, actor, env["AGENT_COMMANDER_PERSISTENT_SSH_WAIT"] == "1")
+	registerCoreTools(s, c, runPath, workerPath, actor, env["AGENT_COMMANDER_RUN_ID"], env["AGENT_COMMANDER_WORKER_ID"], env["AGENT_COMMANDER_PERSISTENT_SSH_WAIT"] == "1")
 	if env["AGENT_COMMANDER_ROLE"] == "coordinator" {
 		registerScopedTools(s, c, runPath+"/workers/"+actor+"/tools")
 		if err := registerNetworkTools(s, run, actor, env["AGENT_COMMANDER_TOKEN"], env["COMMANDER_NETWORK_SOCKET"]); err != nil {
@@ -112,9 +113,18 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 }
 
 // registerCoreTools contributes the operations shared by all managed roles.
-func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, actor string, persistentWait bool) {
+func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, actor, rawRun, rawActor string, persistentWait bool) {
 	register(s, agentsoperations.DelegateMCPName, agentsoperations.DelegateMCPDescription, func(ctx context.Context, in delegate) (json.RawMessage, error) {
 		return agentsoperations.Delegate(ctx, c, runPath, actor, in)
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: agentsoperations.ProtectedDelegateMCPName, Description: agentsoperations.ProtectedDelegateMCPDescription, InputSchema: agentsoperations.ProtectedDelegateMCPSchema()}, func(ctx context.Context, req *mcp.CallToolRequest, in agentsoperations.ProtectedDelegateInput) (*mcp.CallToolResult, any, error) {
+		if !utf8.ValidString(rawRun) || !utf8.ValidString(rawActor) {
+			return nil, nil, errors.New("protected delegation session identities must be valid UTF-8")
+		}
+		if err := agentsoperations.ValidateProtectedArguments(req.Params.Arguments); err != nil {
+			return nil, nil, err
+		}
+		return textResult(agentsoperations.DelegateProtected(ctx, c, runPath, rawActor, agentsoperations.DelegateInput(in)))
 	})
 	register(s, "commander_ask", "Ask for a developer decision or action you need. Do not use this for progress updates or to wait for a peer. Use commander_wait for the answer.", func(ctx context.Context, in ask) (json.RawMessage, error) {
 		return c.Do(ctx, "POST", workerPath+"/questions", in)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/plugins"
@@ -21,7 +22,9 @@ func TestVerifiedOperationBindingUsesRegisteredHandler(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatalf("operation discovery: %+v; problems %v", bindings, problems)
 	}
-	index := slices.IndexFunc(bindings, func(b OperationBinding) bool { return b.Operation.ID == "commander.agents.delegate" })
+	index := slices.IndexFunc(bindings, func(b OperationBinding) bool {
+		return b.Operation.ID == "commander.agents.delegate" && b.Operation.Version == 1
+	})
 	if index < 0 {
 		t.Fatal("delegate operation binding missing")
 	}
@@ -47,6 +50,41 @@ func TestVerifiedOperationBindingUsesRegisteredHandler(t *testing.T) {
 	f.call(http.MethodPost, path, parent.Token, input, http.StatusForbidden, "")
 }
 
+func TestDelegationVersionsRetainTheirRoutesAndAdmission(t *testing.T) {
+	f := newFixture(t)
+	bindings, problems := OperationBindings(f.api)
+	if len(problems) != 0 {
+		t.Fatalf("operation discovery problems: %v", problems)
+	}
+	for _, tc := range []struct {
+		version int
+		route   string
+	}{
+		{agentsoperations.DelegateVersion, "POST /v1/runs/{run}/workers"},
+		{agentsoperations.ProtectedDelegateVersion, "POST /v1/runs/{run}/delegations-v2"},
+	} {
+		t.Run(fmt.Sprint(tc.version), func(t *testing.T) {
+			matches := 0
+			for _, b := range bindings {
+				if b.Operation.ID == agentsoperations.DelegateID && b.Operation.Version == tc.version {
+					matches++
+					if b.Owner != agentsPluginID || b.OwnerVersion != buildinfo.Current() || b.Route != tc.route {
+						t.Errorf("unexpected binding: %+v", b)
+					}
+				}
+			}
+			if matches != 1 {
+				t.Fatalf("got %d bindings for delegate version %d, want 1", matches, tc.version)
+			}
+			if !slices.ContainsFunc(Routes(f.api), func(r Route) bool {
+				return r.Pattern == tc.route && slices.Equal(r.Classes, []AuthClass{ClassOwner, ClassWorker}) && r.Worker == WorkerSelf && !r.Hosted
+			}) {
+				t.Fatalf("route %s lacks its owner/WorkerSelf admission", tc.route)
+			}
+		})
+	}
+}
+
 func TestOperationBindingsRejectIncompatibleRegistrations(t *testing.T) {
 	snapshot := testPluginRoutes(t, t.TempDir()).contributions.Snapshot()
 	good := operationRoute{owner: contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current(), System: true},
@@ -59,14 +97,17 @@ func TestOperationBindingsRejectIncompatibleRegistrations(t *testing.T) {
 		{"duplicate key", []operationRoute{good, good}},
 		{"wrong owner", []operationRoute{{owner: contributions.Owner{ID: "commander.teams", Version: buildinfo.Current(), System: true}, id: good.id, version: good.version, pattern: good.pattern}}},
 		{"wrong owner version", []operationRoute{{owner: contributions.Owner{ID: agentsPluginID, Version: "different", System: true}, id: good.id, version: good.version, pattern: good.pattern}}},
-		{"wrong operation version", []operationRoute{{owner: good.owner, id: good.id, version: 2, pattern: good.pattern}}},
+		{"wrong operation version", []operationRoute{{owner: good.owner, id: good.id, version: 3, pattern: good.pattern}}},
 		{"not system", []operationRoute{{owner: contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current()}, id: good.id, version: good.version, pattern: good.pattern}}},
 		{"empty route", []operationRoute{{owner: good.owner, id: good.id, version: good.version}}},
 		{"duplicate route", []operationRoute{good, {owner: good.owner, id: "commander.agents.other", version: 1, pattern: good.pattern}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bindings, problems := (&operationRoutes{routes: tc.routes}).verified(snapshot)
-			if len(bindings) != 0 || len(problems) == 0 {
+			if len(bindings) != 0 ||
+				!slices.ContainsFunc(problems[agentsPluginID], func(p string) bool {
+					return strings.Contains(p, fmt.Sprintf("operation %s version %d:", good.id, good.version))
+				}) {
 				t.Fatalf("incompatible registration advertised: %+v; problems %v", bindings, problems)
 			}
 		})
