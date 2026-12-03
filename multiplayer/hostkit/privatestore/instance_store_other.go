@@ -11,6 +11,7 @@ var (
 	ErrInstanceStoreUninitialized    = errors.New("instance security store is not initialized")
 	ErrInstanceStoreInitialized      = errors.New("instance security store is already initialized")
 	ErrInstanceStoreRecoveryRequired = errors.New("instance security store requires recovery")
+	ErrInstanceStoreOutcomeUncertain = errors.New("instance security store outcome requires reconciliation")
 	ErrTransactionRecoveryRequired   = errors.New("instance store transaction requires recovery")
 	ErrTransactionConflict           = errors.New("instance store transaction conflicts with current record")
 	ErrTransactionIdentityMismatch   = errors.New("pending transaction identity mismatch")

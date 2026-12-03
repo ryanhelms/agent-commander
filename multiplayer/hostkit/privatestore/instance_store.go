@@ -20,6 +20,10 @@ var (
 	ErrInstanceStoreUninitialized    = errors.New("instance security store is not initialized")
 	ErrInstanceStoreInitialized      = errors.New("instance security store is already initialized")
 	ErrInstanceStoreRecoveryRequired = errors.New("instance security store requires recovery")
+	// ErrInstanceStoreOutcomeUncertain indicates that initialization or recovery
+	// was attempted and may have changed instance state or filesystem metadata.
+	// It does not establish that a change occurred or identify its phase.
+	ErrInstanceStoreOutcomeUncertain = errors.New("instance security store outcome requires reconciliation")
 )
 
 const instanceMarker = "instance.marker"
@@ -35,19 +39,21 @@ type storeMarker struct {
 // InitializeInstanceStore explicitly reserves and creates a store for an
 // already initialized registry. Pending initialization requires explicit
 // recovery; an active instance must instead be opened after reconciliation.
-// A returned error, including ErrStoreBusy, can follow a durable state change;
-// the caller must inspect and reconcile before deciding whether to retry.
+// After the internal operation starts, every error also matches
+// ErrInstanceStoreOutcomeUncertain, even when no change occurred. Callers must
+// inspect and reconcile before deciding whether to retry. The marker does not
+// establish what changed, and its absence says nothing about prior state or
+// concurrent actors. Check the marker before interpreting an underlying busy
+// or initialized error. Returned causes remain accessible through errors.Is/As.
 // This does not establish current-policy fencing or worker isolation.
 func InitializeInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	dir, err := initializeInstanceStore(home, stateDir, roots, nil)
-	if err != nil {
-		return nil, err
-	}
-	return newInstanceStore(dir)
+	return instanceStoreMutationOutcome(func() (*Directory, error) {
+		return initializeInstanceStore(home, stateDir, roots, nil)
+	}, newInstanceStore)
 }
 
 // OpenInstanceStore opens only an active, already initialized store. It never
@@ -74,18 +80,36 @@ func OpenInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, er
 // RecoverInstanceStore explicitly completes a pending initialization. It may
 // create a missing directory or marker only if the directory contains no
 // records. Existing data and mismatched markers are never replaced.
-// A returned error, including ErrStoreBusy, can follow a durable state change;
-// the caller must inspect and reconcile before deciding whether to retry.
+// After the internal operation starts, every error also matches
+// ErrInstanceStoreOutcomeUncertain, even when no change occurred. Callers must
+// inspect and reconcile before deciding whether to retry. The marker does not
+// establish what changed, and its absence says nothing about prior state or
+// concurrent actors. Check the marker before interpreting an underlying busy
+// or initialized error. Returned causes remain accessible through errors.Is/As.
 func RecoverInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	dir, err := recoverInstanceStore(home, stateDir, roots)
+	return instanceStoreMutationOutcome(func() (*Directory, error) {
+		return recoverInstanceStore(home, stateDir, roots)
+	}, newInstanceStore)
+}
+
+// instanceStoreMutationOutcome marks errors after an operation capable of
+// creating state begins; it does not infer a particular commit phase. prepare
+// returns a directory only on success. finish owns that directory and returns
+// a store only on success, closing the directory on failure.
+func instanceStoreMutationOutcome(prepare func() (*Directory, error), finish func(*Directory) (*InstanceStore, error)) (*InstanceStore, error) {
+	dir, err := prepare()
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(ErrInstanceStoreOutcomeUncertain, err)
 	}
-	return newInstanceStore(dir)
+	store, err := finish(dir)
+	if err != nil {
+		return nil, errors.Join(ErrInstanceStoreOutcomeUncertain, err)
+	}
+	return store, nil
 }
 
 func withInstanceRegistry(home string, roots CheckoutRoots, fn func(*InstanceRegistry) error) error {
