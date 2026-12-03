@@ -26,7 +26,7 @@ func newManagedFileReply(binding chatBinding, note actions.ChatNote, text, messa
 		messageID = implicitChatFileReplyID(binding.resource, note.ID)
 	}
 	return managedChatFileReply{InboxID: note.ID, MessageID: messageID, Text: text,
-		Attachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(text)), SHA256: key(text)}}
+		Attachment: actions.ChatAttachment{Name: actions.ChatTextAttachmentName, Size: int64(len(text)), SHA256: key(text)}}
 }
 
 func (r managedChat) fileReplyFor(id string) *managedChatFileReply {

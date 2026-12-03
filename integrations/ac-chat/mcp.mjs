@@ -43,7 +43,7 @@ const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, keepPaired: { type: 'boolean' },
   }, ['as', 'allowFrom']),
-  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set answerTextAttachments only when they also authorize processing explicitly marked UTF-8 attachments up to 64 KiB. Set keepPaired only when the owner requests a persistent mailbox.', {
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set answerTextAttachments only when they also authorize automatic replies to explicitly marked UTF-8 attachments. Updated helpers page oversized plain messages and documents with a separate question. The 64 KiB limit applies to other attachments. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, anchor: string, keepPaired: { type: 'boolean' }, answerMessages: { type: 'boolean' },
     answerTextAttachments: { type: 'boolean' },
   }, ['as', 'allowFrom', 'anchor']),
@@ -63,8 +63,8 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set topic to a name for a new or existing topic with this peer. Reuse the same name for another message in that topic. Set deliveryOnly for updates without an automatic reply. Set expectReply for a question. If inline delivery is unavailable, updated helpers can send it as a text attachment for a peer who opted in to attachment replies. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, topic: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. Set background to let the enrolled Commander helper finish sending after this chat closes. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
-    to: string, path: string, name: string, id: string, topic: string, replyTo: string, replyId: string, background: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
+  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. Set background to let the enrolled Commander helper finish sending after this chat closes. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer. Optionally send the question separately from the document.', {
+    to: string, path: string, name: string, id: string, topic: string, replyTo: string, replyId: string, background: { type: 'boolean' }, expectReply: { type: 'boolean' }, question: string, ...partControls,
   }, ['to', 'path']),
   tool('ac_chat_upload_status', 'Read the persisted progress of a background file upload by its send id. deliveryVerified is true after the helper checks a signed Inbox publication receipt. Keep the original file available for any retries.', {
     id: string,
@@ -281,8 +281,9 @@ function channelEvent(note) {
   if (!note.attachment) return { content: note.text, meta };
   const { name, size, sha256 } = note.attachment;
   const preview = `[AC Chat attachment ${name}, ${size} bytes, sha256 ${sha256}. Read it with ac_chat_read_file messageId ${note.id}.]`;
+  const content = note.question || note.text;
   return {
-    content: note.text ? note.text + '\n\n' + preview : preview,
+    content: content ? content + '\n\n' + preview : preview,
     meta: { ...meta, attachment_name: name, attachment_size: String(size), attachment_sha256: sha256 },
   };
 }
@@ -405,7 +406,7 @@ async function submitFileRequest(verb, body, current, signal) {
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
 async function sendParts(to, id, file, readPart, {
-  replyTo, replyId, topic, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false, parallelParts = 1,
+  replyTo, replyId, topic, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false, question, parallelParts = 1,
 } = {}) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
@@ -420,7 +421,7 @@ async function sendParts(to, id, file, readPart, {
     signal.throwIfAborted();
     const data = (await readPart(index)).toString('base64');
     return { to, id, ...(topic && { topic }), ...(replyTo && { replyTo }), ...(replyId && { replyId }), ...(attempt && { attempt }),
-      file: { ...file, index, data, ...(expectReply && { expectReply }) } };
+      file: { ...file, index, data, ...(expectReply && { expectReply }), ...(question && { question }) } };
   };
   const sendOne = body => submitFileRequest('file-part', body, current, signal);
   const sendWindow = async indices => {
@@ -470,10 +471,12 @@ async function sendParts(to, id, file, readPart, {
     interruption = timedOut ? 'AC Chat upload paused at the batch time limit.' : failure.message;
     break;
   }
+  const automaticReply = result?.automaticReply ?? (file.size <= managedAttachmentBytes ? 'requires-peer-opt-in'
+    : question || file.name === 'message.txt' ? 'peer-capability-unknown' : 'inbox-only-size');
   return {
     ...result, id, ...(replyId && { replyId }), attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
     deliveryVerified: false, attachment: file, ...(interruption !== undefined && { interruption }),
-    ...(expectReply && { expectReply, automaticReply: file.size <= managedAttachmentBytes ? 'requires-peer-opt-in' : 'inbox-only-size' }),
+    ...(expectReply && { expectReply, automaticReply }),
   };
 }
 
@@ -493,6 +496,12 @@ function checkNamedTopic(topic) {
 
 async function sendFile(args) {
   checkNamedTopic(args.topic);
+  if (args.question !== undefined) {
+    if (!binding.fileQuestions) throw new Error('Separate attachment questions need an updated AC Chat network helper.');
+    if (!args.expectReply || !args.question.trim() || encodedLength(args.question) > inlineLimit || args.question.includes('\u0000')) {
+      throw new Error('A separate attachment question needs expectReply and nonempty text within the AC Chat inline limit.');
+    }
+  }
   if (args.topic !== undefined && args.replyTo) throw new Error('An attachment reply uses its parent topic.');
   checkReplyId(args.replyId, args.replyTo);
   if (args.replyTo && args.expectReply && !binding.threadedQuestions) {
@@ -510,7 +519,7 @@ async function sendFile(args) {
     return daemon('queue-file', {
       to: args.to, id: args.replyId ?? args.id ?? randomUUID(), uploadPath: resolve(args.path),
       uploadName: args.name ?? basename(args.path), expectedSha256: args.sha256, topic: args.topic,
-      replyTo: args.replyTo, replyId: args.replyId, expectReply: args.expectReply,
+      replyTo: args.replyTo, replyId: args.replyId, expectReply: args.expectReply, question: args.question,
     }, binding);
   }
   // Read and hash the same opened file. Opening a non-regular path cannot block the bridge.
@@ -540,7 +549,7 @@ async function sendFile(args) {
       await checkFileSource(handle, stamp);
       return buffer;
     }, { replyTo: args.replyTo, replyId: args.replyId, topic: args.topic, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
-      expectReply: args.expectReply, parallelParts: args.parallelParts ?? maxParallelParts });
+      expectReply: args.expectReply, question: args.question, parallelParts: args.parallelParts ?? maxParallelParts });
   } finally {
     await handle.close();
   }
@@ -699,6 +708,7 @@ async function call(name, input) {
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
       ...(next.filePartBatches && { filePartBatches: true }),
+      ...(next.fileQuestions && { fileQuestions: true }),
       ...(next.backgroundUploads && { backgroundUploads: true }),
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
@@ -727,6 +737,7 @@ async function call(name, input) {
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
       ...(next.filePartBatches && { filePartBatches: true }),
+      ...(next.fileQuestions && { fileQuestions: true }),
       ...(next.backgroundUploads && { backgroundUploads: true }),
       receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
       ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),

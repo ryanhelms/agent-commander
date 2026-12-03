@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"time"
 
@@ -95,6 +96,7 @@ func (a *Agent) saveChatPairing(s identity.Session, receiver *managedChat, windo
 }
 
 func (a *Agent) clearChatPairing(s identity.Session, receiver managedChat, revoked bool) error {
+	cfg := a.localConfig(s)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.creds.Session.User != s.User || a.creds.Session.Device != s.Device {
@@ -110,6 +112,7 @@ func (a *Agent) clearChatPairing(s identity.Session, receiver managedChat, revok
 		return err
 	}
 	a.policy = next
+	_ = os.RemoveAll(managedPageScope(cfg.StateDir, receiver))
 	a.chatMu.Lock()
 	if a.chat.pairingID == receiver.PairingID {
 		a.chat = chatBinding{}

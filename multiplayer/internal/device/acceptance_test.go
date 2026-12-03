@@ -152,11 +152,117 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
 			observed["state"], observed["reply"] = "completed", "42"
 		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Plain message fixture") {
+			instructions, raw, found := strings.Cut(in.Text, "\n")
+			var page struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+				Opening  string `json:"verified_message_opening"`
+				Previous string `json:"previous_ac_chat_reply"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &page) != nil || page.Question != "" {
+				http.Error(w, "invalid plain message page", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.HasPrefix(instructions, "This verified page") && page.Notes == "" &&
+				strings.Contains(page.Page, "Plain message fixture"):
+				observed["state"], observed["reply"] = "completed", "Retained the first page of the peer's message."
+			case strings.HasPrefix(instructions, "Respond in text") && page.Notes == "Retained the first page of the peer's message.":
+				if strings.Contains(page.Opening, "What is the base?") && strings.Contains(page.Page, "Base=42") && page.Previous == "" {
+					observed["state"], observed["reply"] = "completed", "Base is 42."
+				} else if strings.Contains(page.Opening, "Continue the earlier answer.") && strings.Contains(page.Page, "Add one.") && page.Previous == "Base is 42." {
+					observed["state"], observed["reply"] = "completed", "43."
+				}
+			}
+			if observed["state"] != "completed" {
+				http.Error(w, "plain message lost its question, page order or parent context", http.StatusBadRequest)
+				return
+			}
+		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Many pages fixture") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var body struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &body) != nil || body.Question != "Many pages fixture" {
+				http.Error(w, "malformed multipage fixture", http.StatusBadRequest)
+				return
+			}
+			var page int
+			if _, err := fmt.Sscanf(body.Page, "page=%02d", &page); err != nil || page < 0 || page >= 36 {
+				http.Error(w, "invalid page marker", http.StatusBadRequest)
+				return
+			}
+			wantPrevious := ""
+			if page > 0 {
+				wantPrevious = fmt.Sprintf("%d pages verified", page)
+			}
+			if body.Notes != wantPrevious {
+				http.Error(w, "skipped or out-of-order page", http.StatusBadRequest)
+				return
+			}
+			observed["state"], observed["reply"] = "completed", fmt.Sprintf("%d pages verified", page+1)
+		}
+
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Paged scheduling fixture") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var page struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &page) != nil || page.Question != "Paged scheduling fixture" {
+				http.Error(w, "invalid paged fixture", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.Contains(page.Page, "A=14") && page.Notes == "":
+				observed["state"], observed["reply"] = "completed", "Verified earlier A=14"
+			case strings.Contains(page.Page, "B=28") && page.Notes == "Verified earlier A=14":
+				if strings.HasSuffix(id, "-retry") {
+					observed["state"], observed["reply"] = "completed", "42"
+				} else {
+					observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
+				}
+			default:
+				http.Error(w, "page content or saved notes did not match", http.StatusBadRequest)
+				return
+			}
+		}
+
 		if in.ChatReply && in.Text == "Rate-limit this fixture question." {
 			if strings.HasSuffix(id, "-retry") {
 				observed["state"], observed["reply"] = "completed", "42"
 			} else {
 				observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
+			}
+		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "plan=globe") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var body struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+				Opening  string `json:"verified_message_opening"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &body) != nil || body.Question != "" || !strings.HasPrefix(body.Opening, "plan=globe") {
+				http.Error(w, "malformed paged file reply fixture", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.HasPrefix(body.Page, "plan=globe") && body.Notes == "":
+				observed["state"], observed["reply"] = "completed", "verified plan=globe"
+			case strings.HasPrefix(body.Page, "count=1300") && body.Notes == "verified plan=globe":
+				observed["state"], observed["reply"] = "completed", "verified plan=globe; count=1300"
+			case strings.HasPrefix(body.Page, "format=repeat") && body.Notes == "verified plan=globe; count=1300":
+				observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
+			default:
+				http.Error(w, "page or retained facts changed", http.StatusBadRequest)
+				return
 			}
 		}
 		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
