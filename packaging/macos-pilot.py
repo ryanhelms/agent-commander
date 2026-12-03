@@ -17,7 +17,7 @@ from changelog import version
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 ARCHITECTURES = {"arm64": "arm64", "x86_64": "amd64"}
-EXECUTABLES = ("AgentCommander", "agentctl", "commander-network")
+GO_HELPERS = ("agentctl", "commander-network")
 RESOURCES = ("AgentCommander_AgentCommander.bundle", "SwiftTerm_SwiftTerm.bundle")
 MACOS_TARGET = "26.0"
 
@@ -30,7 +30,7 @@ def output(*args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
 
 
-def build_slice(stage, arch, sdk, clang, sdk_release):
+def build_go_slice(stage, arch, sdk, clang, sdk_release):
     binaries = stage / arch
     binaries.mkdir()
     env = os.environ | {
@@ -49,20 +49,25 @@ def build_slice(stage, arch, sdk, clang, sdk_release):
     run("go", "build", "-mod=readonly", "-o", binaries / "commander-network",
         "./cmd/commander-network", cwd=ROOT / "multiplayer", env=env)
 
-    swift = ("swift", "build", "--triple", f"{arch}-apple-macosx{MACOS_TARGET}",
+    for name in GO_HELPERS:
+        run("lipo", binaries / name, "-verify_arch", arch)
+
+
+def build_swift_app():
+    # Build both slices together so SwiftPM's build tools can run on the host.
+    arch_flags = [argument for arch in ARCHITECTURES for argument in ("--arch", arch)]
+    swift = ("swift", "build", "--build-system", "swiftbuild", *arch_flags,
              "--only-use-versions-from-resolved-file", "--jobs", "3", "-c", "release")
     run(*swift, "--product", "AgentCommander", cwd=ROOT)
-    products = Path(output(*swift, "--show-bin-path", cwd=ROOT))
-    shutil.copy2(products / "AgentCommander", binaries)
-    for name in EXECUTABLES:
-        run("lipo", binaries / name, "-verify_arch", arch)
-    return products
+    return Path(output(*swift, "--show-bin-path", cwd=ROOT))
 
 
 def verify_bundle(bundle):
     run("codesign", "--verify", "--all-architectures", "--deep", "--strict", bundle)
-    for name in EXECUTABLES:
-        run("lipo", bundle / "Contents" / "MacOS" / name, "-verify_arch", *ARCHITECTURES)
+    for name in ("AgentCommander", *GO_HELPERS):
+        binary = bundle / "Contents" / "MacOS" / name
+        for arch in ARCHITECTURES:
+            run("lipo", binary, "-verify_arch", arch)
 
 
 def archive_bundle(bundle, destination):
@@ -72,7 +77,9 @@ def archive_bundle(bundle, destination):
 def package(stage, archive, args):
     sdk = output("xcrun", "--sdk", "macosx", "--show-sdk-path")
     clang = output("xcrun", "--find", "clang")
-    products = {arch: build_slice(stage, arch, sdk, clang, args.sdk_release) for arch in ARCHITECTURES}
+    for arch in ARCHITECTURES:
+        build_go_slice(stage, arch, sdk, clang, args.sdk_release)
+    products = build_swift_app()
 
     bundle = stage / "Agent Commander.app"
     contents = bundle / "Contents"
@@ -89,18 +96,20 @@ def package(stage, archive, args):
         metadata["CFBundleVersion"] = str(args.build_number)
         metadata["AgentCommanderGitVersion"] = args.version
         info.write_bytes(plistlib.dumps(metadata))
+    app_binary = executables / "AgentCommander"
+    shutil.copy2(products / app_binary.name, app_binary)
+    app_binary.chmod(0o755)
     for name in RESOURCES:
-        run("ditto", products["arm64"] / name, resources / name)
+        run("ditto", products / name, resources / name)
 
     sign = ("codesign", "--force", "--sign", args.sign)
     if args.notary_profile:
         sign += ("--options", "runtime", "--timestamp")
-    for name in EXECUTABLES:
+    for name in GO_HELPERS:
         binary = executables / name
         run("lipo", "-create", *(stage / arch / name for arch in ARCHITECTURES), "-output", binary)
         binary.chmod(0o755)
-        if name != "AgentCommander":
-            run(*sign, binary)
+        run(*sign, binary)
     run(*sign, bundle)
     verify_bundle(bundle)
 
