@@ -68,6 +68,7 @@ internal/pluginstate/*.go                   kernel      # the state store: plugi
 internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14
 internal/toolregistry/*.go                  kernel      # the tools point
 internal/localapi/*.go                      kernel      # the service API core: the local socket client
+internal/peeridentity/*.go                  kernel      # platform Unix socket peer observations
 internal/buildinfo/*.go                     kernel      # build identity
 internal/hosted/*.go                        kernel      # auth for hosted HTTPS callers
 internal/notices/*.go                       kernel      # the notice bus (item 6.1)
@@ -97,6 +98,7 @@ internal/provider/harness_*.go              harnesses
 internal/provider/*.go                      agents      # run launch, runners, history
 internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
+internal/isolatedcontainer/*.go             agents      # unwired isolated container runtime
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
 internal/agentsoperations/delegategen/*.go  agents      # Agents delegation generator
@@ -168,6 +170,7 @@ internal/service/native_session.go          agents
 internal/service/operation_projection.go    agents
 internal/service/output_batch.go            agents
 internal/service/projects.go                agents
+internal/service/protected_run.go           agents      # protected run refusal route
 internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
 internal/service/prompt.go                  agents
 internal/service/provider_session.go        agents
@@ -193,6 +196,7 @@ internal/frontendtools/*.go                 agents      # frontend call lifecycl
 cmd/agentctl/network_online*.go             network     # managed presence command and tests
 cmd/agentctl/network_receipt*.go            network     # coordinator receipt command and tests
 cmd/agentctl/network_board_list*.go         network     # managed board listing and tests
+cmd/agentctl/worker_gateway_stdio.go        agents      # isolated worker gateway transport
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait

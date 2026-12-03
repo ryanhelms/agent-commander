@@ -60,9 +60,10 @@ func TestClaudeCommandIncludesPartialMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output := slices.Index(cmd.Args, "--output-format")
-	if output < 0 || cmd.Args[output+1] != "stream-json" || !slices.Contains(cmd.Args, "--include-partial-messages") {
-		t.Fatalf("legacy Claude command does not stream partial messages: %q", cmd.Args)
+	t.Cleanup(func() { _ = cmd.Close() })
+	output := slices.Index(cmd.Arguments(), "--output-format")
+	if output < 0 || cmd.Arguments()[output+1] != "stream-json" || !slices.Contains(cmd.Arguments(), "--include-partial-messages") {
+		t.Fatalf("legacy Claude command does not stream partial messages: %q", cmd.Arguments())
 	}
 }
 

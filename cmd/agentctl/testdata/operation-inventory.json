@@ -289,6 +289,11 @@
       "in_usage": true
     },
     {
+      "name": "worker-gateway-stdio",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
       "name": "workspace",
       "dispatcher": "call",
       "in_usage": true
@@ -883,6 +888,14 @@
       "hosted": false
     },
     {
+      "pattern": "POST /v1/protected-runs",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
       "pattern": "POST /v1/requests/{qid}/reconcile",
       "classes": [
         "owner",
@@ -906,6 +919,15 @@
         "owner"
       ],
       "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/delegations-v2",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
       "hosted": false
     },
     {
@@ -2400,6 +2422,10 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/worker-gateway-stdio",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/workspace",
       "reason": "subcommands and options are opaque"
     },
@@ -3060,6 +3086,10 @@
       "reason": "no verified operation binding"
     },
     {
+      "scope": "route/POST /v1/protected-runs",
+      "reason": "no verified operation binding"
+    },
+    {
       "scope": "route/POST /v1/requests/{qid}/reconcile",
       "reason": "no verified operation binding"
     },
@@ -3069,6 +3099,10 @@
     },
     {
       "scope": "route/POST /v1/runs",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/runs/{run}/delegations-v2",
       "reason": "no verified operation binding"
     },
     {

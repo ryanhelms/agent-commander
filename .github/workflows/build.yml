@@ -196,6 +196,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check isolated VM configuration
+        run: |
+          xcrun swiftc internal/vmworker/VMConfiguration.swift internal/vmworker/VMConfigurationTests.swift -o "$RUNNER_TEMP/agentcommander-vm-config-check"
+          "$RUNNER_TEMP/agentcommander-vm-config-check"
       - name: Identify SwiftPM toolchain
         if: >-
           github.event_name == 'pull_request' ||

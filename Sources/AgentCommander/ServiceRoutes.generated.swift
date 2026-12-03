@@ -204,6 +204,9 @@ enum ServiceRoutes {
         ServiceRoute(method: "POST", path: "/v1/plugins/\(ServiceRoute.pathSegment(idValue))/sharing", isEventStream: false)
     }
 
+    /// POST /v1/protected-runs
+    static let postProtectedRuns = ServiceRoute(method: "POST", path: "/v1/protected-runs", isEventStream: false)
+
     /// GET /v1/workspaces
     static let getWorkspaces = ServiceRoute(method: "GET", path: "/v1/workspaces", isEventStream: false)
 
@@ -262,6 +265,11 @@ enum ServiceRoutes {
     /// POST /v1/runs/{run}/stop
     static func postRunsRunStop(`run` runValue: String) -> ServiceRoute {
         ServiceRoute(method: "POST", path: "/v1/runs/\(ServiceRoute.pathSegment(runValue))/stop", isEventStream: false)
+    }
+
+    /// POST /v1/runs/{run}/delegations-v2
+    static func postRunsRunDelegationsV2(`run` runValue: String) -> ServiceRoute {
+        ServiceRoute(method: "POST", path: "/v1/runs/\(ServiceRoute.pathSegment(runValue))/delegations-v2", isEventStream: false)
     }
 
     /// POST /v1/runs/{run}/workers
