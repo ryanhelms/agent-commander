@@ -253,8 +253,8 @@ func delegateCall(args []string) (apiCall, error) {
 	if len(positional) < 5 {
 		return apiCall{}, errInvalidArgs
 	}
-	input := agentsoperations.DelegateInput{Name: positional[3], Task: strings.Join(positional[4:], " "), Client: *values["client"], Host: *values["host"], Kind: *values["kind"], Key: *values["idempotency_key"]}
-	if args[0] == "delegate-coding" {
+	input := agentsoperations.DelegateCLIInput(positional[3], strings.Join(positional[4:], " "), values)
+	if args[0] == agentsoperations.DelegateCodingCLIName {
 		if input.Kind != "" && input.Kind != "coding" {
 			return apiCall{}, errors.New("delegate-coding requires kind coding")
 		}
@@ -264,7 +264,7 @@ func delegateCall(args []string) (apiCall, error) {
 }
 
 var delegateCommand = command{
-	name: "delegate",
+	name: agentsoperations.DelegateCLIName,
 	usage: `  agentctl delegate [--client ID] [--host HOST] [--kind KIND] [--idempotency-key KEY] RUN PARENT NAME TASK
                                          Create a worker under PARENT`,
 	call:    delegateCall,
@@ -272,7 +272,7 @@ var delegateCommand = command{
 }
 
 var delegateCodingCommand = command{
-	name: "delegate-coding",
+	name: agentsoperations.DelegateCodingCLIName,
 	usage: `  agentctl delegate-coding [--client ID] [--host HOST] [--kind coding] [--idempotency-key KEY] RUN PARENT NAME TASK
                                          Create an isolated coding worker`,
 	call:    delegateCall,

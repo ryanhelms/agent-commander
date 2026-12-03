@@ -20,8 +20,8 @@ var privateStoreImports = map[string]bool{
 	"bytes": true, "context": true, "crypto/hmac": true, "crypto/rand": true,
 	"crypto/sha256": true, "encoding/binary": true, "encoding/hex": true,
 	"encoding/json": true, "errors": true, "fmt": true, "io": true,
-	"math": true, "os": true, "path/filepath": true, "strings": true,
-	"sync": true, "syscall": true, "unsafe": true,
+	"math": true, "os": true, "path/filepath": true, "sort": true,
+	"strings": true, "sync": true, "syscall": true, "unicode/utf8": true, "unsafe": true,
 	"golang.org/x/sys/unix": true,
 }
 
@@ -80,7 +80,7 @@ func TestPrivateStoreImportBoundaryRejectsFeatureDependencies(t *testing.T) {
 	if err := checkPrivateStoreImports("fixture.go", []byte("package fixture\nimport \"unsafe\"\n//go:linkname x external.feature\nvar x int\n")); err == nil {
 		t.Fatal("allowed go:linkname")
 	}
-	if err := checkPrivateStoreImports("fixture.go", []byte("package fixture\nimport (\"fmt\"; \"golang.org/x/sys/unix\")\n")); err != nil {
+	if err := checkPrivateStoreImports("fixture.go", []byte("package fixture\nimport (\"fmt\"; \"sort\"; \"unicode/utf8\"; \"golang.org/x/sys/unix\")\n")); err != nil {
 		t.Fatalf("rejected approved dependencies: %v", err)
 	}
 }

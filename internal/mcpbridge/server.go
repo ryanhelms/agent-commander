@@ -113,7 +113,7 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 
 // registerCoreTools contributes the operations shared by all managed roles.
 func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, actor string, persistentWait bool) {
-	register(s, "commander_delegate", "Launch a managed worker under your assignment in this run.", func(ctx context.Context, in delegate) (json.RawMessage, error) {
+	register(s, agentsoperations.DelegateMCPName, agentsoperations.DelegateMCPDescription, func(ctx context.Context, in delegate) (json.RawMessage, error) {
 		return agentsoperations.Delegate(ctx, c, runPath, actor, in)
 	})
 	register(s, "commander_ask", "Ask for a developer decision or action you need. Do not use this for progress updates or to wait for a peer. Use commander_wait for the answer.", func(ctx context.Context, in ask) (json.RawMessage, error) {

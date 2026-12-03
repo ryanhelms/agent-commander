@@ -127,6 +127,7 @@ test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
 	@set -e; \
 	for spec in \
+		'./internal/agentsoperations/delegategen:TestDelegationBootstrapWithoutGeneratedOutput TestDelegationGeneratorRejectsUnsupportedBindings TestDelegationGeneratorUsesMappingAndIsDeterministic TestDelegationGeneratorAcceptsSupportedMetadata TestDelegationGeneratorJSONKeyAliases TestDelegationDescriptionMatchesContributionSchema' \
 		'./internal/agentsoperations:TestDelegateOptionsFollowDescriptor TestDelegateOptionsRejectAddedInputAndDescriptorField' \
 		'./internal/service:TestDelegationOperationMatchesManagedMCPSchema TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin' \
 		'./internal/mcpbridge:TestDelegateRegisteredToolForwardsAdvertisedOptions TestToolDescriptorsPreserveAdvertisedOutputSchemas' \
