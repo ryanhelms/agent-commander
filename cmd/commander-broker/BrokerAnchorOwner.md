@@ -25,3 +25,12 @@ standalone programs on one arm64 Mac using a locally built C archive. Build
 tooling and OS-managed resources have their own side effects and are not
 covered by the test-body descriptions. Neither source proves successful
 privileged access or behavior on other architectures.
+
+Unsigned arm64 and x86_64 builds also linked the actual diagnostic `BrokerMain`
+with the owner, native adapter and matching archives, exposed the three bridge
+symbols and reported a macOS 26.0 minimum. The build must set the same
+deployment target for both Go/cgo and Swift: a preliminary build using the
+compiler default produced newer archive objects and linker warnings. Neither
+diagnostic executable was run or installed, and the owner is not called by its
+entry point. The x86_64 build was cross-compiled, not run. These builds do not
+establish signed product packaging or a broker trust boundary.
