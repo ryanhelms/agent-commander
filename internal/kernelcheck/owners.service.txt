@@ -132,6 +132,8 @@ internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
 internal/service/workspaces_plugin.go       workspaces  # local workspace state and routes
 internal/service/workspaces_operations.go   workspaces  # workspace operation contributions
+internal/service/workspaces_migration_validation.go workspaces # workspace migration preflight
+internal/service/paired_state_migration.go  workspaces  # paired service and workspace state staging
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/operation_points.go         operations  # shared operation contribution point
@@ -141,6 +143,7 @@ internal/service/hosts_plugin.go            hosts       # the Hosts plugin's rou
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
 # kernel package must get its own line.
 internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
+internal/service/state_migration.go          agents      # non-authoritative core state staging
 internal/service/agents_points.go           agents      # integrations.tasks and integrations.vcs (item 6.14)
 internal/service/repository_points.go       repositories # repository provider contribution point
 internal/service/agents_surface_points.go   agents      # the transcript, wall, PiP and composer points (items 6.9 to 6.11)
