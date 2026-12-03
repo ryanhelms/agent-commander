@@ -143,7 +143,7 @@ func PrepareStandalone(ctx context.Context, source Checkout, destination, worker
 func rejectPromisor(ctx context.Context, path string) error {
 	for _, key := range []string{`^extensions\.partialclone$`, `^remote\..*\.promisor$`} {
 		cmd := exec.CommandContext(ctx, "git", "-C", path, "config", "--includes", "--get-regexp", key)
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+		cmd.Env = isolatedGitEnvironment()
 		err := cmd.Run()
 		if err == nil {
 			return errors.New("promisor repositories are not supported")
@@ -177,12 +177,7 @@ func isolatedGit(ctx context.Context, cwd string, stdin *os.File, stdout *os.Fil
 	// A descendant may retain an output pipe after Git exits or is canceled.
 	// Bound the drain; this does not terminate that descendant or its effects.
 	cmd.WaitDelay = 250 * time.Millisecond
-	for _, item := range os.Environ() {
-		if !strings.HasPrefix(item, "GIT_") && !strings.HasPrefix(item, "HOME=") && !strings.HasPrefix(item, "XDG_CONFIG_HOME=") {
-			cmd.Env = append(cmd.Env, item)
-		}
-	}
-	cmd.Env = append(cmd.Env, "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = isolatedGitEnvironment()
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -195,12 +190,25 @@ func isolatedGit(ctx context.Context, cwd string, stdin *os.File, stdout *os.Fil
 	}
 	runErr := cmd.Run()
 	if err := errors.Join(runErr, bundleContextError(ctx)); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(diagnostics.data)))
+		// Git configuration and filters may emit arbitrary data on stderr. Do not
+		// expose those diagnostics to a caller or result recipient.
+		return "", fmt.Errorf("isolated git %s failed: %w", args[0], err)
 	}
 	if output.truncated || diagnostics.truncated {
 		return "", errors.New("git output exceeded the preparation limit")
 	}
 	return strings.TrimSpace(string(output.data)), nil
+}
+
+// Git and any child filters receive only this fixed environment. The Git
+// executable is still resolved using the parent PATH before this environment
+// is applied; trusted executable selection and isolation remain prerequisites.
+func isolatedGitEnvironment() []string {
+	return []string{
+		"PATH=/usr/bin:/bin", "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null", "LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+		"GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0",
+	}
 }
 
 type boundedGitOutput struct {

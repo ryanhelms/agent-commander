@@ -121,6 +121,11 @@ and the remaining operation bindings are still required.
    caller must provide a verified guest, exclusive checkout and scratch,
    transport framing, quotas and current authorization. A successful send is
    not proof of host receipt or acceptance; any failed send can be partial.
+   `CommitStandalone` reuses the selected-file commit behavior inside that
+   guest with the bounded Git runner; its children receive a minimal fixed
+   environment and Git stderr is withheld. The launcher must still pin the
+   executable, prevent guest access to credentials, and handle partial or
+   uncertain effects before a retry. It is not wired to `commander_commit`.
 10. **`internal/provider/local.go`, `runner.go`, `internal/service/agents_plugin.go`,
     `provider_session.go`, `control.go`:** Make one lease own container,
     streams, gateway, scratch and checkout. Stop and revocation must fence

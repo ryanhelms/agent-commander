@@ -32,11 +32,16 @@ func TestGuestReturnContainerHelper(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, args := range [][]string{{"add", "guest-change"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "guest"}} {
+	for _, args := range [][]string{{"config", "user.name", "Fixture"}, {"config", "user.email", "fixture@example.test"}} {
 		if _, err := git(ctx, guest.Path, args...); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	}
+	committed, err := CommitStandalone(ctx, guest, "guest change", []string{"guest-change"})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -62,8 +67,8 @@ func TestGuestReturnContainerHelper(t *testing.T) {
 		os.Exit(1)
 	}
 	revision, err := ProduceStandalone(ctx, guest, "/tmp", sink)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if err != nil || revision != committed {
+		fmt.Fprintln(os.Stderr, "guest revision mismatch", err)
 		os.Exit(1)
 	}
 	if err := client.(*net.TCPConn).CloseWrite(); err != nil {
