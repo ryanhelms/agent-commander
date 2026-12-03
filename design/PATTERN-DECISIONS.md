@@ -179,6 +179,17 @@ tool. This is compatibility evidence, not protected authority.
 [Request mapping](../internal/agentsoperations/delegate_protected.go) ·
 [Pinned old-service fixture](../cmd/agentctl/delegate_protected_old_service_test.go)
 
+The explicit `agentctl run-protected` command requests the separate owner-only
+protected-run route from the dependent service change. It bounds the exact JSON
+request, rejects token-bearing clients before dispatch and uses the same
+single-attempt transport and fixed-refusal handling as protected delegation.
+It never falls back to legacy run creation; unexpected successful responses
+remain uncertain until a protected receipt contract exists. A tokenless client
+is not itself proof of owner identity. The CLI inventory records the new command
+as opaque; owner MCP, a verified operation binding, current authorization and
+protected execution remain unresolved. [Command](../cmd/agentctl/agents_run_protected.go)
+· [Request](../internal/agentsoperations/protected_run.go)
+
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs
 the handler. It omits incompatible or missing bindings; the route's existing

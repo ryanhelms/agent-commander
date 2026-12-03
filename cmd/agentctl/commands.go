@@ -48,6 +48,8 @@ type apiCall struct {
 	method, path string
 	input        any
 	once         bool
+	// ownerOnly denies a token-bearing invocation before any dispatch.
+	ownerOnly bool
 	// validateResponse checks a successful response before it is reported.
 	validateResponse func(json.RawMessage) error
 	// refusal is the feature-owned fixed response recognized for a one-shot call.

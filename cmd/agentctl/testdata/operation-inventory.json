@@ -250,6 +250,11 @@
       "in_usage": true
     },
     {
+      "name": "run-protected",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
       "name": "runner",
       "dispatcher": "run",
       "in_usage": false
@@ -2094,6 +2099,10 @@
     },
     {
       "scope": "cli/run",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/run-protected",
       "reason": "subcommands and options are opaque"
     },
     {

@@ -62,15 +62,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var b json.RawMessage
-	if call.once && call.refusal != nil {
-		b, err = env.api.DoOnceWithRefusal(ctx, call.method, call.path, call.input, *call.refusal)
-	} else if call.once {
-		b, err = env.api.DoOnce(ctx, call.method, call.path, call.input)
-	} else {
-		b, err = env.api.Do(ctx, call.method, call.path, call.input)
-	}
-	b, err = validateCallResponse(call, b, err)
+	b, err := executeAPICall(ctx, env.api, call)
 	if err != nil {
 		return err
 	}
@@ -103,6 +95,22 @@ func run(args []string) error {
 		}
 	}
 	return nil
+}
+
+func executeAPICall(ctx context.Context, api *localapi.Client, call apiCall) (json.RawMessage, error) {
+	if call.ownerOnly && api.HasBearerToken() {
+		return nil, errors.New("protected run requires owner access; no request sent")
+	}
+	var b json.RawMessage
+	var err error
+	if call.once && call.refusal != nil {
+		b, err = api.DoOnceWithRefusal(ctx, call.method, call.path, call.input, *call.refusal)
+	} else if call.once {
+		b, err = api.DoOnce(ctx, call.method, call.path, call.input)
+	} else {
+		b, err = api.Do(ctx, call.method, call.path, call.input)
+	}
+	return validateCallResponse(call, b, err)
 }
 
 // validateCallResponse keeps transport errors intact and validates only

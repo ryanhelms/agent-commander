@@ -165,6 +165,7 @@ cmd/agentctl/agents_status*.go              agents      # managed status command
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
 cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
+cmd/agentctl/agents_run_protected.go        agents      # protected run refusal command
 cmd/agentctl/agents_result*.go              agents      # managed result command and tests
 cmd/agentctl/agents_commit*.go              agents      # managed coding commit command and tests
 cmd/agentctl/network_inbox*.go              network     # coordinator inbox command and tests

@@ -50,6 +50,10 @@ type Client struct {
 	token string
 }
 
+// HasBearerToken reports whether this client will send a bearer credential.
+// It does not establish that an uncredentialed caller is an owner.
+func (c *Client) HasBearerToken() bool { return c != nil && c.token != "" }
+
 // ResponseError retains the status so callers can distinguish a refused
 // operation from a temporary service failure.
 type ResponseError struct {
