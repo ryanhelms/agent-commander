@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 
 	"agentcommander.network/hostkit/privatestore"
 )
@@ -15,18 +16,28 @@ var (
 	ErrLegacyChanged = errors.New("legacy tool grant file changed during staging")
 )
 
+func closeLegacySource(result *error, source io.Closer) {
+	closeErr := source.Close()
+	if *result == nil {
+		*result = closeErr
+	} else if closeErr != nil {
+		*result = errors.Join(*result, closeErr)
+	}
+}
+
 // StageLegacyFile reads the existing grant file through a held, private
 // directory handle, stages its exact bytes, and checks the source again. It
 // does not change or remove the legacy file, stop legacy writers, or make the
 // protected copy authoritative. A successful return only describes the two
 // observations made by this call: the caller must fence every old writer and
 // revalidate before an eventual cutover. If the source changes during staging,
-// the protected copy remains available for explicit reconciliation.
+// the protected copy remains available for explicit reconciliation. A close
+// failure can also follow a completed stage; an error does not imply rollback.
 //
 // The selected stateDir must be an absolute, canonical path to the legacy
 // directory. Directory and file ownership, ACL, no-follow, and replacement
 // checks are supplied by privatestore; unsupported filesystems fail closed.
-func StageLegacyFile(target *privatestore.InstanceStore, stateDir string) error {
+func StageLegacyFile(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	if target == nil {
 		return errors.New("instance store is required")
 	}
@@ -37,7 +48,7 @@ func StageLegacyFile(target *privatestore.InstanceStore, stateDir string) error 
 	if err != nil {
 		return fmt.Errorf("open legacy grant directory: %w", err)
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := target.CheckLegacyDirectory(source); err != nil {
 		return err
 	}
@@ -74,7 +85,7 @@ func stageLegacyFile(target store, source legacySource) error {
 
 // InspectLegacyFile repeats the descriptor-backed read before comparing it
 // with an existing protected copy. It does not fence subsequent legacy writes.
-func InspectLegacyFile(target *privatestore.InstanceStore, stateDir string) error {
+func InspectLegacyFile(target *privatestore.InstanceStore, stateDir string) (resultErr error) {
 	if target == nil {
 		return errors.New("instance store is required")
 	}
@@ -85,7 +96,7 @@ func InspectLegacyFile(target *privatestore.InstanceStore, stateDir string) erro
 	if err != nil {
 		return fmt.Errorf("open legacy grant directory: %w", err)
 	}
-	defer source.Close()
+	defer closeLegacySource(&resultErr, source)
 	if err := target.CheckLegacyDirectory(source); err != nil {
 		return err
 	}
