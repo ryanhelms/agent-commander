@@ -1,7 +1,10 @@
 package worktrees
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,5 +124,117 @@ g bundle create /workspace/worker-return.bundle commander/docker-worker
 	candidate := repo.Prepare(context.Background(), source, "i-docker-worker", []string{worker.Base}, []string{"sh", "-c", "test -f change"})
 	if candidate.Status != "tested" {
 		t.Fatalf("could not prepare returned guest commit: %+v", candidate)
+	}
+	for _, cancelStream := range []bool{false, true} {
+		name := "attached_stream"
+		if cancelStream {
+			name = "attached_stream_cancellation"
+		}
+		t.Run(name, func(t *testing.T) {
+			testIsolatedContainerStream(t, docker, strings.TrimPrefix(strings.TrimSpace(string(socketOutput)), "unix://"), strings.TrimSpace(string(imageOutput)), mount, cancelStream)
+		})
+	}
+}
+
+func testIsolatedContainerStream(t *testing.T, docker, socket, image, mount string, cancelStream bool) {
+	t.Helper()
+	reservation, err := isolatedcontainer.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Best-effort cleanup is restricted to this fixture's exact name, label and
+	// full Docker ID. It cannot establish absence after a daemon outage.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		name := "commander-isolated-" + reservation
+		args := []string{"--host", "unix://" + socket, "inspect", "--format", `{{.Id}} {{index .Config.Labels "agentcommander.instance"}}`, name}
+		out, err := exec.CommandContext(ctx, docker, args...).Output()
+		fields := strings.Fields(string(out))
+		if err != nil || len(fields) != 2 || len(fields[0]) != 64 || fields[1] != reservation {
+			return
+		}
+		for _, c := range fields[0] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return
+			}
+		}
+		_ = exec.CommandContext(ctx, docker, "--host", "unix://"+socket, "rm", "-f", fields[0]).Run()
+	})
+	inRead, inWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inRead.Close()
+	defer inWrite.Close()
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outRead.Close()
+	defer outWrite.Close()
+	deadline := time.Now().Add(20 * time.Second)
+	if err := inWrite.SetWriteDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := outRead.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	parent, stopDeadline := context.WithDeadline(context.Background(), deadline)
+	defer stopDeadline()
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	type result struct {
+		outcome isolatedcontainer.Outcome
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		outcome, err := isolatedcontainer.Run(ctx, reservation, isolatedcontainer.Config{
+			Docker: docker, Socket: socket, ImageID: image, Checkout: mount, Entrypoint: "/bin/sh",
+			Stdin: inRead, Stdout: outWrite, Command: []string{"-ec", `
+[ "$(id -u)" = 65534 ]
+printf 'READY\n'
+IFS= read -r value
+[ "$value" = synthetic ]
+printf 'ACK:%s\n' "$value"
+IFS= read -r ignored || true
+`},
+		})
+		done <- result{outcome, err}
+	}()
+	reader := bufio.NewReader(outRead)
+	if line, err := reader.ReadString('\n'); err != nil || line != "READY\n" {
+		t.Fatalf("guest readiness: %q %v", line, err)
+	}
+	if _, err := fmt.Fprintln(inWrite, "synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := reader.ReadString('\n'); err != nil || line != "ACK:synthetic\n" {
+		t.Fatalf("guest reply: %q %v", line, err)
+	}
+	var revoked error
+	if cancelStream {
+		revoked = errors.New("fixture cancellation")
+		cancel(revoked)
+	} else if err := inWrite.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-done:
+		if cancelStream {
+			if got.outcome != isolatedcontainer.Unknown || !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, revoked) {
+				t.Fatalf("canceled stream: %v %v", got.outcome, got.err)
+			}
+		} else if got.outcome != isolatedcontainer.ConfirmedStopped || got.err != nil {
+			t.Fatalf("completed stream: %v %v", got.outcome, got.err)
+		}
+	case <-parent.Done():
+		t.Fatal("container runner did not return")
+	}
+	for _, file := range []*os.File{inRead, outWrite} {
+		if _, err := file.Stat(); err != nil {
+			t.Fatalf("runner closed caller-owned descriptor: %v", err)
+		}
 	}
 }

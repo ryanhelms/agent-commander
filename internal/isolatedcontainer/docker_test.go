@@ -1,6 +1,7 @@
 package isolatedcontainer
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,116 @@ import (
 	"testing"
 	"time"
 )
+
+func TestAttachedStreamWithoutDocker(t *testing.T) {
+	for _, cancelStream := range []bool{false, true} {
+		name := "eof"
+		if cancelStream {
+			name = "cancellation"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("/tmp", "ac-container-test-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			dir, err = filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			socket := filepath.Join(dir, "docker.sock")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			reservation, err := Prepare()
+			if err != nil {
+				t.Fatal(err)
+			}
+			image := "sha256:" + strings.Repeat("b", 64)
+			docker := filepath.Join(dir, "docker")
+			script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+  *" image inspect "*) echo '[{"Id":"%s","Os":"linux","Architecture":"%s","Config":{"Volumes":null}}]' ;;
+  *" run -i "*) printf 'READY\n'; IFS= read -r value || exit 1; printf 'ACK:%%s\n' "$value"; IFS= read -r ignored || true ;;
+  *" inspect "*) echo '[{"Id":"%s","Config":{"Labels":{"agentcommander.instance":"%s"}},"State":{"Running":false}}]' ;;
+  *" rm "*) exit 0 ;;
+  *) exit 1 ;;
+esac
+`, image, runtime.GOARCH, strings.Repeat("c", 64), reservation)
+			if err := os.WriteFile(docker, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			inRead, inWrite, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer inRead.Close()
+			defer inWrite.Close()
+			outRead, outWrite, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer outRead.Close()
+			defer outWrite.Close()
+			deadline := time.Now().Add(10 * time.Second)
+			if err := inWrite.SetWriteDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			if err := outRead.SetReadDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			parent, stopDeadline := context.WithDeadline(context.Background(), deadline)
+			defer stopDeadline()
+			ctx, cancel := context.WithCancelCause(parent)
+			defer cancel(nil)
+			type result struct {
+				outcome Outcome
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() {
+				outcome, err := Run(ctx, reservation, Config{Docker: docker, Socket: socket, ImageID: image, Checkout: dir, Entrypoint: "/bin/sh", Stdin: inRead, Stdout: outWrite, Command: []string{"-c", "true"}})
+				done <- result{outcome, err}
+			}()
+			reader := bufio.NewReader(outRead)
+			if line, err := reader.ReadString('\n'); err != nil || line != "READY\n" {
+				t.Fatalf("fixture readiness: %q %v", line, err)
+			}
+			if _, err := fmt.Fprintln(inWrite, "synthetic"); err != nil {
+				t.Fatal(err)
+			}
+			if line, err := reader.ReadString('\n'); err != nil || line != "ACK:synthetic\n" {
+				t.Fatalf("fixture reply: %q %v", line, err)
+			}
+			var revoked error
+			if cancelStream {
+				revoked = errors.New("fixture cancellation")
+				cancel(revoked)
+			} else if err := inWrite.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				if cancelStream {
+					if got.outcome != Unknown || !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, revoked) {
+						t.Fatalf("canceled stream: %v %v", got.outcome, got.err)
+					}
+				} else if got.outcome != ConfirmedStopped || got.err != nil {
+					t.Fatalf("completed stream: %v %v", got.outcome, got.err)
+				}
+			case <-parent.Done():
+				t.Fatal("fake Docker runner did not return")
+			}
+			for _, file := range []*os.File{inRead, outWrite} {
+				if _, err := file.Stat(); err != nil {
+					t.Fatalf("runner closed caller-owned descriptor: %v", err)
+				}
+			}
+		})
+	}
+}
 
 func TestRunRequiresPreparedIdentityAndDeadline(t *testing.T) {
 	id, err := Prepare()
@@ -288,7 +399,7 @@ func TestRunClassifiesDockerCleanupOutcomes(t *testing.T) {
 for arg; do last=$arg; done
 case " $* " in
   *" image inspect "*) echo image >> %q; echo '[{"Id":"%s","Os":"linux","Architecture":"%s","Config":{"Volumes":null}}]' ;;
-  *" run "*) echo run >> %q; exit %d ;;
+  *" run -i "*) echo run >> %q; exit %d ;;
   *" inspect "*) echo inspect >> %q; if test -f %q; then echo '%s'; else touch %q; echo '%s'; fi ;;
   *" kill "*) echo "kill:$last" >> %q; exit %d ;;
   *" rm "*) echo "rm:$last" >> %q; exit %d ;;

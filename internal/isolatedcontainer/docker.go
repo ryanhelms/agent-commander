@@ -37,10 +37,13 @@ var ErrWorkloadInterrupted = errors.New("container required termination; workloa
 // environment are also trusted profile inputs. Checkout is a disposable standalone
 // checkout, not the source repository or an authorization capability.
 // Docker daemon trust, source/mount identity and nested mounts are not proven.
+// Stdin, Stdout and Stderr remain caller-owned; Run does not close them. They
+// must be suitable for a child process, and the caller must coordinate their
+// lifetime and cancellation. A stream does not authenticate its peer.
 type Config struct {
 	Docker, Socket, ImageID, Checkout, Entrypoint string
 	Command                                       []string
-	Stdout, Stderr                                *os.File
+	Stdin, Stdout, Stderr                         *os.File
 }
 
 var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -122,14 +125,14 @@ func run(ctx context.Context, reservation string, c Config, afterInspect func())
 	}
 	instance := reservation
 	name := "commander-isolated-" + instance
-	args := []string{"run", "--name", name, "--label", "agentcommander.instance=" + instance,
+	args := []string{"run", "-i", "--name", name, "--label", "agentcommander.instance=" + instance,
 		"--pull", "never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--read-only", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--no-healthcheck",
 		"--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777", "--workdir", "/workspace",
 		"--mount", "type=bind,src=" + resolved + ",dst=/workspace", "--entrypoint", c.Entrypoint, c.ImageID}
 	args = append(args, c.Command...)
 	cmd := command(ctx, args...)
-	cmd.Stdout, cmd.Stderr = c.Stdout, c.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
 	if err := cmd.Start(); err != nil {
 		return NotStarted, errors.Join(err, ctx.Err(), context.Cause(ctx))
 	}
