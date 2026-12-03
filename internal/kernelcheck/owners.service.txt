@@ -170,6 +170,7 @@ internal/service/native_session.go          agents
 internal/service/operation_projection.go    agents
 internal/service/output_batch.go            agents
 internal/service/projects.go                agents
+internal/service/scoped_list_memory_support.go agents
 internal/service/protected_run.go           agents      # protected run refusal route
 internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
 internal/service/prompt.go                  agents
@@ -183,6 +184,7 @@ internal/service/worker_telemetry.go        agents
 cmd/agentctl/host.go                        hosts
 cmd/agentctl/hosted.go                      hosts
 cmd/agentctl/projects.go                    agents
+cmd/agentctl/project_filter_response.go     agents
 cmd/agentctl/agents_status*.go              agents      # managed status command and tests
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions

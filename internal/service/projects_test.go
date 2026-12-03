@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -199,8 +200,12 @@ func TestLegacyProjectsKeepIdentityInPersonalWorkspace(t *testing.T) {
 			t.Fatalf("project identity or workspace changed: %s (%v)", body, err)
 		}
 		filtered := f.call("GET", "/v1/projects?workspace_id="+url.QueryEscape(workspaceID), "", nil, http.StatusOK, "")
-		if string(filtered) != string(body) {
-			t.Fatalf("filtered legacy project changed across restart: %s, want %s", filtered, body)
+		var selection struct {
+			Projects      []Project         `json:"projects"`
+			AppliedFilter map[string]string `json:"applied_filter"`
+		}
+		if err := json.Unmarshal(filtered, &selection); err != nil || !reflect.DeepEqual(selection.Projects, projects.Projects) || !reflect.DeepEqual(selection.AppliedFilter, map[string]string{"workspace_id": workspaceID}) {
+			t.Fatalf("filtered legacy project changed across restart: %s, want %s (%v)", filtered, body, err)
 		}
 		f.call("GET", "/v1/workspaces", "invalid-token", nil, http.StatusForbidden, "")
 	}
@@ -218,13 +223,27 @@ func TestProjectsWorkspaceFilter(t *testing.T) {
 		t.Fatalf("workspace list: %+v (%v)", workspace, err)
 	}
 	id := url.QueryEscape(workspace.Workspaces[0].ID)
-	if got := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, ""); string(got) != "{\"projects\":[]}\n" {
+	var empty struct {
+		Projects      []Project         `json:"projects"`
+		AppliedFilter map[string]string `json:"applied_filter"`
+	}
+	if got := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, ""); json.Unmarshal(got, &empty) != nil || empty.Projects == nil || len(empty.Projects) != 0 || !reflect.DeepEqual(empty.AppliedFilter, map[string]string{"workspace_id": workspace.Workspaces[0].ID}) {
 		t.Fatalf("empty workspace: %s", got)
 	}
 	f.call("POST", "/v1/projects", "", map[string]string{"path": t.TempDir()}, http.StatusCreated, "")
 	all := f.call("GET", "/v1/projects", "", nil, http.StatusOK, "")
 	filtered := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, "")
-	if string(all) != string(filtered) {
+	var allResult struct {
+		Projects []Project `json:"projects"`
+	}
+	var filteredResult struct {
+		Projects      []Project         `json:"projects"`
+		AppliedFilter map[string]string `json:"applied_filter"`
+	}
+	if err := json.Unmarshal(all, &allResult); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(filtered, &filteredResult); err != nil || !reflect.DeepEqual(allResult.Projects, filteredResult.Projects) || !reflect.DeepEqual(filteredResult.AppliedFilter, map[string]string{"workspace_id": workspace.Workspaces[0].ID}) {
 		t.Fatalf("workspace projects %s, want %s", filtered, all)
 	}
 	f.call("GET", "/v1/projects?workspace_id=missing", "", nil, http.StatusNotFound, "")
@@ -259,7 +278,14 @@ func TestProjectsWorkspaceFilterExcludesOtherAssociations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projects := result.body.(map[string][]*Project)["projects"]
+	body, ok := result.body.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected filtered project response: %#v", result.body)
+	}
+	projects, ok := body["projects"].([]*Project)
+	if !ok || !reflect.DeepEqual(body["applied_filter"], map[string]string{"workspace_id": id}) {
+		t.Fatalf("missing workspace filter acknowledgment: %#v", body)
+	}
 	if len(projects) != 1 || projects[0].ID != "p-matching" {
 		t.Fatalf("unexpected filtered projects: %+v", projects)
 	}

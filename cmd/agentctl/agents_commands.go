@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -98,7 +99,14 @@ var projectCommand = command{
 		if err != nil {
 			return apiCall{}, err
 		}
-		return withCockpit(apiCall{method: method, path: path, input: input}, destination), nil
+		call := apiCall{method: method, path: path, input: input}
+		if len(args) == 4 && args[1] == "list" && args[2] == "--workspace" {
+			workspace := args[3]
+			call.validateResponse = func(raw json.RawMessage) error {
+				return validateScopedListResponse(raw, "projects", "workspace_id", workspace)
+			}
+		}
+		return withCockpit(call, destination), nil
 	},
 }
 
@@ -125,7 +133,10 @@ var listCommand = command{
 		if _, err := localapi.Segment(args[2]); err != nil {
 			return apiCall{}, err
 		}
-		return apiCall{method: "GET", path: "/v1/runs?" + url.Values{"project_id": {args[2]}}.Encode()}, nil
+		project := args[2]
+		return apiCall{method: "GET", path: "/v1/runs?" + url.Values{"project_id": {project}}.Encode(), validateResponse: func(raw json.RawMessage) error {
+			return validateScopedListResponse(raw, "runs", "project_id", project)
+		}}, nil
 	},
 }
 

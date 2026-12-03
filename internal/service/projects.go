@@ -95,6 +95,9 @@ func (s *service) listProjects(req *http.Request, actor string) (outcome, error)
 			}
 		}
 	}
+	if ids, present := query["workspace_id"]; present {
+		return read(map[string]any{"projects": append([]*Project{}, projects...), "applied_filter": map[string]string{"workspace_id": ids[0]}}), nil
+	}
 	return read(map[string][]*Project{"projects": append([]*Project{}, projects...)}), nil
 }
 

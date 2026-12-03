@@ -55,7 +55,8 @@ func TestWorkerRunReadsStayWithinProjectAndPath(t *testing.T) {
 	f.call("GET", "/v1/runs/other-project", "", nil, http.StatusOK, "")
 
 	var result struct {
-		Runs []Run `json:"runs"`
+		Runs          []Run             `json:"runs"`
+		AppliedFilter map[string]string `json:"applied_filter"`
 	}
 	if err := json.Unmarshal(f.call("GET", "/v1/runs", token, nil, http.StatusOK, ""), &result); err != nil {
 		t.Fatal(err)
@@ -78,13 +79,28 @@ func TestWorkerRunReadsStayWithinProjectAndPath(t *testing.T) {
 	if len(seen) != 2 || !seen["first"] || !seen["same-project"] {
 		t.Fatalf("project filter widened or lost worker visibility: %+v", seen)
 	}
+	if len(result.AppliedFilter) != 1 || result.AppliedFilter["project_id"] != "p-one" {
+		t.Fatalf("missing project filter acknowledgment: %s", filtered)
+	}
 	inaccessible := f.call("GET", "/v1/runs?project_id=p-two", token, nil, http.StatusOK, "")
 	unknown := f.call("GET", "/v1/runs?project_id=p-unknown", token, nil, http.StatusOK, "")
-	if string(inaccessible) != "{\"runs\":[]}\n" || string(inaccessible) != string(unknown) {
-		t.Fatalf("filter revealed inaccessible project or returned runs: %s, %s", inaccessible, unknown)
+	assertEmptyFiltered := func(body []byte, project string) {
+		t.Helper()
+		var response struct {
+			Runs          []Run             `json:"runs"`
+			AppliedFilter map[string]string `json:"applied_filter"`
+		}
+		if err := json.Unmarshal(body, &response); err != nil || response.Runs == nil || len(response.Runs) != 0 || len(response.AppliedFilter) != 1 || response.AppliedFilter["project_id"] != project {
+			t.Fatalf("filtered response returned runs or wrong acknowledgment: %s (%v)", body, err)
+		}
 	}
+	assertEmptyFiltered(inaccessible, "p-two")
+	assertEmptyFiltered(unknown, "p-unknown")
 	if err := json.Unmarshal(f.call("GET", "/v1/runs?project_id=p-two", "", nil, http.StatusOK, ""), &result); err != nil || len(result.Runs) != 1 || result.Runs[0].ID != "other-project" {
 		t.Fatalf("owner project filter returned %+v: %v", result.Runs, err)
+	}
+	if len(result.AppliedFilter) != 1 || result.AppliedFilter["project_id"] != "p-two" {
+		t.Fatal("owner project filter acknowledgment did not match")
 	}
 	for _, path := range []string{
 		"/v1/runs?project_id=",
@@ -100,9 +116,7 @@ func TestWorkerRunReadsStayWithinProjectAndPath(t *testing.T) {
 	if err := json.Unmarshal(legacyList, &result); err != nil || len(result.Runs) != 1 || result.Runs[0].ID != "legacy-one" {
 		t.Fatalf("legacy own run disappeared from unfiltered list: %s (%v)", legacyList, err)
 	}
-	if got := f.call("GET", "/v1/runs?project_id=p-one", legacyToken, nil, http.StatusOK, ""); string(got) != "{\"runs\":[]}\n" {
-		t.Fatalf("legacy selector widened access: %s", got)
-	}
+	assertEmptyFiltered(f.call("GET", "/v1/runs?project_id=p-one", legacyToken, nil, http.StatusOK, ""), "p-one")
 	f.call("GET", "/v1/runs/legacy-one", legacyToken, nil, http.StatusOK, "")
 	f.call("GET", "/v1/runs/legacy-two", legacyToken, nil, http.StatusForbidden, "")
 	f.call("GET", "/v1/runs/known-legacy-path", legacyToken, nil, http.StatusForbidden, "")

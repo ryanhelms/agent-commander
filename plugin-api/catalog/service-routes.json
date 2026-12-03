@@ -2698,6 +2698,9 @@
         ],
         "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
+      "query": {
+        "workspace_id": "optional exact workspace selector; a successful filtered response acknowledges it in applied_filter"
+      },
       "request": {
         "none": true
       },
@@ -2710,6 +2713,17 @@
               "items": {
                 "$ref": "#/$defs/Project"
               }
+            },
+            "applied_filter": {
+              "type": "object",
+              "properties": {
+                "workspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspace_id"
+              ]
             }
           },
           "required": [
@@ -2840,9 +2854,12 @@
           "owner",
           "worker-project"
         ],
-        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads runs whose path equals its own run's path"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads its own run and runs with the same nonempty project ID and path"
       },
-      "gap": "A worker can read every run on the same project path, including other runs' workers and requests.",
+      "gap": "A worker can read other runs in the same project and path, including their workers and requests.",
+      "query": {
+        "project_id": "optional exact project selector; a successful filtered response acknowledges it in applied_filter"
+      },
       "request": {
         "none": true
       },
@@ -2855,6 +2872,17 @@
               "items": {
                 "$ref": "#/$defs/Run"
               }
+            },
+            "applied_filter": {
+              "type": "object",
+              "properties": {
+                "project_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project_id"
+              ]
             }
           },
           "required": [

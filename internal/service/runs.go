@@ -208,6 +208,9 @@ func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
 			runs = append(runs, r)
 		}
 	}
+	if filtered {
+		return read(map[string]any{"runs": runs, "applied_filter": map[string]string{"project_id": projectIDs[0]}}), nil
+	}
 	return read(map[string]any{"runs": runs}), nil
 }
 func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
