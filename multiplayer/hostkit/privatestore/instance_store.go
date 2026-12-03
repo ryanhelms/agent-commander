@@ -33,7 +33,10 @@ type storeMarker struct {
 }
 
 // InitializeInstanceStore explicitly reserves and creates a store for an
-// already initialized registry. Interrupted initialization requires Recover.
+// already initialized registry. Pending initialization requires explicit
+// recovery; an active instance must instead be opened after reconciliation.
+// A returned error, including ErrStoreBusy, can follow a durable state change;
+// the caller must inspect and reconcile before deciding whether to retry.
 // This does not establish current-policy fencing or worker isolation.
 func InitializeInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, error) {
 	home, err := os.UserHomeDir()
@@ -71,6 +74,8 @@ func OpenInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, er
 // RecoverInstanceStore explicitly completes a pending initialization. It may
 // create a missing directory or marker only if the directory contains no
 // records. Existing data and mismatched markers are never replaced.
+// A returned error, including ErrStoreBusy, can follow a durable state change;
+// the caller must inspect and reconcile before deciding whether to retry.
 func RecoverInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -360,9 +365,7 @@ func recoverInstanceStore(home, stateDir string, roots CheckoutRoots) (*Director
 		var key []byte
 		var exists bool
 		key, exists, err = dir.ReadEntry(instanceKey, 32)
-		if err == nil && exists && len(key) != 32 {
-			err = ErrInstanceStoreRecoveryRequired
-		}
+		err = validateRecoveryKeyRead(key, exists, err)
 		if err == nil && !exists {
 			err = dir.requireOnly(".lock", instanceMarker)
 			if err == nil {
@@ -394,6 +397,19 @@ func recoverInstanceStore(home, stateDir string, roots CheckoutRoots) (*Director
 		return nil, err
 	}
 	return openInstanceStore(home, stateDir, roots)
+}
+
+// validateRecoveryKeyRead consumes the temporary read buffer. The recovery
+// path reads the key again for its digest and must not retain this copy.
+func validateRecoveryKeyRead(key []byte, exists bool, readErr error) error {
+	defer clear(key)
+	if readErr != nil {
+		return readErr
+	}
+	if exists && len(key) != 32 {
+		return ErrInstanceStoreRecoveryRequired
+	}
+	return nil
 }
 
 func createInstanceNamespace(home, id string, roots CheckoutRoots, exclusive bool) (*Directory, error) {
