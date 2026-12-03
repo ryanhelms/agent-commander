@@ -768,9 +768,29 @@ struct MultiplayerPanel: View {
     /// Whether an "Open in Agent Commander" row closes the window the panel is in. The review
     /// stage draws the panel in the cockpit window itself, which must stay.
     var closesOnOpen = true
+    /// The person's theme choice. The tray reads it for its type alone (`trayTheme`).
+    @AppStorage(ThemeChoice.key) private var storedChoice = ThemeChoice.fallback.rawValue
 
     var body: some View {
-        MultiplayerPanelContent(model: model, closesOnOpen: closesOnOpen).environment(\.theme, theme)
+        MultiplayerPanelContent(model: model, closesOnOpen: closesOnOpen)
+            .environment(\.theme, Self.trayTheme(theme, choice: ThemeChoice.id(for: storedChoice)))
+    }
+
+    /// The theme the tray's components resolve their roles in. With Quiet chosen it is `base`
+    /// with Quiet's type roles and nothing else of Quiet: the grid, colours, spacing, shapes,
+    /// lamps and motion stay `base`'s (DESIGN.md Quiet theme, rollout step 6, "the type change
+    /// only"). With any other choice it is `base` as given.
+    static func trayTheme(_ base: Theme, choice: ThemeID) -> Theme {
+        choice == .quiet ? base.withType(of: .quiet) : base
+    }
+}
+
+private extension Theme {
+    /// This theme with another's type roles (`type` and `pageType`). Every other role is kept.
+    func withType(of other: Theme) -> Theme {
+        Theme(id: id, name: name, color: color, contrast: contrast, material: material, surface: surface,
+              style: style, radius: radius, line: line, type: other.type, pageType: other.pageType,
+              space: space, shell: shell, wall: wall, motion: motion, pageRoles: pageRoles)
     }
 }
 

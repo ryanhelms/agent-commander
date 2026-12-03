@@ -492,6 +492,28 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         #expect(ShellPreviewState(scenario: .pluginsGrant).plugins.draft?.problems.count == 2)
     }
 
+    @Test(arguments: ThemeID.builtIn) func pluginPlacesKeepTheirActionsAndReadouts(_ id: ThemeID) async throws {
+        let theme = Theme.named(id)
+        let plugins = PluginsContext(feed: ShellPreviewState(scenario: .plugins).plugins, projects: PluginFixture.projects)
+        for (place, name, fixture) in [(PluginPlace.installed, "Installed", "MQTT Bridge"),
+                                       (PluginPlace.problems, "Problems", "Hello")] {
+            let view = ThemeCanvas {
+                PluginsPage(place: place, crumbs: ["Plugins", name], context: plugins, shown: .constant(nil))
+            }.environment(\.theme, theme).frame(width: 1120, height: 770)
+            let nodes = try await MultiplayerAX.nodes(of: view, width: 1120)
+            let crumb = id == .quiet ? "Plugins › \(name)" : "PLUGINS / \(name.uppercased())"
+            #expect(nodes.contains { $0.label == crumb || $0.value == crumb })
+            #expect(nodes.contains { $0.label.contains(fixture) || $0.value.contains(fixture) })
+            let identifier = NSSelectorFromString("accessibilityIdentifier")
+            let refresh = nodes.filter { node in
+                guard node.role == "AXButton", node.label == "Refresh", let button = node.object,
+                      button.responds(to: identifier) else { return false }
+                return button.perform(identifier)?.takeUnretainedValue() as? String == "plugins-refresh"
+            }
+            #expect(refresh.count == 1)
+        }
+    }
+
     @Test(.enabled(if: pluginRenderDirectory != nil)) func drawsThePluginPages() async throws {
         let folder = URL(fileURLWithPath: try #require(pluginRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -504,6 +526,10 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         try await ShellRenderTests.write(shell(.plugins), "fit-1280-plugins-installed", theme: .console, to: folder,
                                          size: NetworkFitTests.window)
         try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .blackGlass, to: folder)
+        try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .quiet, to: folder,
+                                         size: NetworkFitTests.window)
+        try await ShellRenderTests.write(shell(.pluginsProblem), "plugins-problem", theme: .quiet, to: folder,
+                                         size: NetworkFitTests.window)
         // The grant sheet is drawn on its own: a sheet has no window in a headless picture.
         let state = ShellPreviewState(scenario: .pluginsGrant)
         let context = PluginsContext(feed: state.plugins, projects: PluginFixture.projects)

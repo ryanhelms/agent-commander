@@ -12,8 +12,8 @@ extension Theme {
     var navigationInset: CGFloat { navigationFloats ? ShellLayout.floatingInset : ShellLayout.dockedInset }
 }
 
-/// Groups of places: a heading, then the group's rows. A docked sidebar rules its groups off with
-/// hairlines; a floating one separates them with space.
+/// Groups of places: a heading, then the group's rows. The theme rules its groups off with
+/// hairlines (`shell.groupRule`) or separates them with space (`shell.groupGap`).
 struct ShellPlaceList: View {
     @Environment(\.theme) private var theme
     @Environment(\.navigationLayout) private var layout
@@ -38,10 +38,10 @@ struct ShellPlaceList: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 {
-                    if theme.navigationFloats {
-                        Color.clear.frame(height: theme.space.sectionGap - Space.s - layout.density.groupTrim)
+                    if theme.shell.groupRule > 0 {
+                        ThemeRule().padding(.vertical, ShellLayout.groupRulePad - layout.density.groupTrim)
                     } else {
-                        ThemeRule().padding(.vertical, Space.s - layout.density.groupTrim)
+                        Color.clear.frame(height: theme.shell.groupGap - layout.density.groupTrim)
                     }
                 }
                 if showsHeading(section) {

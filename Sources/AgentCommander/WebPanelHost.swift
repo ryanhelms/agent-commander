@@ -544,7 +544,7 @@ struct WebPanelPlacePage: View {
     var body: some View {
         let spec = spec
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: target.title,
+            PageHeader(crumbs: crumbs, title: target.title,
                        subtitle: WebPanelNote.subtitle(plugin: target.pluginName, spec: spec)) {
                 Button { reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
                     .buttonStyle(ThemeButtonStyle())

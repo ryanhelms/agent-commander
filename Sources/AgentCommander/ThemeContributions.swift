@@ -21,6 +21,14 @@ import Foundation
 //      left out. The service refuses such a file at install; the app checks again.
 //   5. A stored choice that names no registered theme draws the built-in default. The stored
 //      choice is left as it is, so the theme is back when its plugin is.
+//   6. The token contract (plugin-api/theme-tokens.schema.json) does not carry `color.tertiary`
+//      or `space.statusDot` yet. A third-party theme draws its own `secondary` as `tertiary`,
+//      which its author already chose as a reading ink, and the 6 pt status dot drawn before
+//      the role existed. When the contract gains the roles, read them here and drop this rule.
+//   7. Nor does it carry the main window's frame: the `shell` group and the `style` forms
+//      `readoutForm`, `tabForm` and `crumbCase`. A third-party theme draws the frame from the
+//      roles it does have (`Theme.Shell.contract`), with readouts and tabs as cells and the crumb
+//      as the page wrote it: what it drew before the roles existed.
 
 /// One theme on offer.
 struct ThemeContribution: Identifiable, Equatable, Sendable {
@@ -90,6 +98,9 @@ extension Theme {
     ///
     /// The schema lets every fill be a gradient. Only the roles `Theme` holds as a `ThemeFill`
     /// draw one; any other fill role draws a gradient's first stop.
+    ///
+    /// `color.tertiary` and `space.statusDot` are not in the contract yet and are derived (rule 6),
+    /// and so is the main window's frame (rule 7).
     init?(id: ThemeID, name: String, tokens: ContractThemeTokens) {
         let read = ThemeTokenReader(tokens: tokens)
         let c = tokens.color, s = tokens.surface, t = tokens.type, p = tokens.pageType, w = tokens.wall
@@ -151,11 +162,12 @@ extension Theme {
                      w.countRadius, w.groupRadius, m.fast, m.standard, m.slow, m.pulse]
         guard sizes.allSatisfy({ $0.isFinite && $0 >= 0 }), m.travel.isFinite else { return nil }
 
+        let line = Line(hairline: l.hairline, selectedMarker: l.selectedMarker, focusedField: l.focusedField)
         self.init(
             id: id, name: name,
             color: Colors(window: window, panel: panel, well: well, hair: hair, border: border, foreground: foreground,
-                          secondary: secondary, focus: focus, working: working, attention: attention, failure: failure,
-                          selection: selection, onAccent: onAccent, live: live),
+                          secondary: secondary, tertiary: secondary, focus: focus, working: working,
+                          attention: attention, failure: failure, selection: selection, onAccent: onAccent, live: live),
             contrast: Contrast(strongSecondary: strongSecondary, strongBorder: strongBorder),
             material: Material(window: material, windowFill: windowFill, canvasFill: canvasFill, opaqueCanvasFill: opaqueCanvasFill),
             surface: Surface(panelFill: panelFill, panelEdge: panelEdge, panelShadow: panelShadow,
@@ -171,7 +183,7 @@ extension Theme {
                              hitFill: hitFill, hitMarker: hitMarker, switchTint: switchTint),
             style: Style(buttonShape: buttonShape, statusMark: statusMark, switchShape: switchShape),
             radius: Radius(tile: r.tile, control: r.control, chip: r.chip),
-            line: Line(hairline: l.hairline, selectedMarker: l.selectedMarker, focusedField: l.focusedField),
+            line: line,
             type: TypeScale(title: title, name: nameType, body: body, sub: sub, heading: heading, state: state, data: data,
                             mono: mono, label: label, fingerprint: fingerprint, figure: figure),
             pageType: PageType(pageTitle: pageTitle, detailTitle: detailTitle, sectionTitle: sectionTitle,
@@ -180,12 +192,43 @@ extension Theme {
                          controlHeight: sp.controlHeight, controlHeightLarge: sp.controlHeightLarge,
                          fieldHeight: sp.fieldHeight, rowIcon: sp.rowIcon, tabHeight: sp.tabHeight,
                          chipHeightMin: sp.chipHeightMin, chipHeightMax: sp.chipHeightMax,
-                         pageInset: sp.pageInset, rowHeight: sp.rowHeight),
+                         pageInset: sp.pageInset, rowHeight: sp.rowHeight, statusDot: Theme.contractStatusDot),
+            shell: Shell.contract(
+                floats: material == .glass, well: well, hair: hair, foreground: foreground, secondary: secondary,
+                clear: window.opacity(0), selectedFill: selectedFill, selectedEdge: selectedEdge, softInk: softInk,
+                controlRadius: r.control, selectedMarker: line.selectedMarker, sectionGap: sp.sectionGap,
+                heading: heading, label: label),
             wall: Wall(headingType: headingType, headingInk: headingInk, countType: countType, countInk: countInk,
                        countFill: countFill, countEdge: countEdge, countRadius: w.countRadius,
                        groupTitleType: groupTitleType, groupNoteType: groupNoteType,
                        groupFill: groupFill, groupEdge: groupEdge, groupRadius: w.groupRadius),
             motion: Motion(fast: m.fast, standard: m.standard, slow: m.slow, pulse: m.pulse, travel: m.travel, curve: curve))
+    }
+}
+
+extension Theme {
+    /// The status dot of a theme whose token file has no `space.statusDot`.
+    static let contractStatusDot: CGFloat = 6
+}
+
+extension Theme.Shell {
+    /// The main-window frame of a theme whose token file has no `shell` group: what the frame
+    /// drew from the contract's own roles before the group existed. A glass window floats its
+    /// navigation and parts its groups with space; an opaque one docks it on the well and rules
+    /// them off. Console and Black glass hold exactly these values (ThemeContributionsTests).
+    static func contract(floats: Bool, well: ThemeColor, hair: ThemeColor, foreground: ThemeColor, secondary: ThemeColor,
+                         clear: ThemeColor, selectedFill: ThemeFill, selectedEdge: ThemeColor, softInk: ThemeColor,
+                         controlRadius: CGFloat, selectedMarker: CGFloat, sectionGap: CGFloat,
+                         heading: ThemeFont, label: ThemeFont) -> Theme.Shell {
+        Theme.Shell(navigationFill: well, navigationRule: 1, canvasRadius: floats ? ShellLayout.floatingCanvasRadius : 0,
+                    railCell: ShellLayout.railCell, railCellRadius: controlRadius, railCellFill: clear,
+                    railSelectedFill: selectedFill, rowSelectedFill: selectedFill,
+                    rowSelectedEdge: selectedEdge, rowMarker: selectedMarker,
+                    groupRule: floats ? 0 : 1,
+                    groupGap: floats ? sectionGap - ShellLayout.groupRulePad : ShellLayout.groupRulePad * 2 + 1,
+                    groupType: heading, groupInk: secondary,
+                    countType: label, countInk: foreground, countFill: hair,
+                    crumbType: label, crumbInk: softInk)
     }
 }
 

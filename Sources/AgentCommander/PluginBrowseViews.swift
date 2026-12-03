@@ -420,7 +420,7 @@ struct PluginBrowsePage: View {
     var body: some View {
         let browse = context.releases.browse
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "Browse", subtitle: browse.summary) {}
+            PageHeader(crumbs: crumbs, title: "Browse", subtitle: browse.summary) {}
         } content: {
             PluginIndexPanel(browse: browse)
             if let notice = context.releases.notice {
@@ -445,7 +445,7 @@ struct PluginUpdatesPage: View {
     var body: some View {
         let updates = context.releases.updates
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "Updates",
+            PageHeader(crumbs: crumbs, title: "Updates",
                        subtitle: "\(updates.checkedLine(now: now)) \(Self.rule)") {
                 Button { updates.actions.check() } label: {
                     Label(updates.isChecking ? "Checking…" : "Check for updates", systemImage: "arrow.triangle.2.circlepath")
