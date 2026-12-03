@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -185,5 +186,49 @@ func TestWriteToolApprovalEndsWithoutWriting(t *testing.T) {
 	receive(t, done)
 	if calls.Load() != 0 {
 		t.Fatalf("the write tool ran %d times", calls.Load())
+	}
+}
+
+func TestWriteToolApprovalCannotOutliveGrantChange(t *testing.T) {
+	var calls atomic.Int32
+	f := newToolFixture(t, writeTool(&calls))
+	grantWriteTool(t, f.dir)
+	worker := f.run()
+	done := f.startToolCall(context.Background(), worker, `{"text":"hello"}`)
+	request := f.pendingApproval(worker, "pending", nil)
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	f.call("POST", "/v1/requests/"+request.ID+"/reply", "", map[string]string{"answer": "allow"}, http.StatusOK, "")
+	result := receive(t, done)
+	if result.code != http.StatusForbidden || calls.Load() != 0 {
+		t.Fatalf("revoked approval returned %d after %d writes", result.code, calls.Load())
+	}
+}
+
+func TestWriteToolRevokedDuringIODoesNotImplyRollback(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	tool := writeTool(&calls)
+	tool.Run = func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+		calls.Add(1)
+		close(started)
+		<-release
+		return json.RawMessage(`{"created":"hello"}`), nil
+	}
+	f := newToolFixture(t, tool)
+	grantWriteTool(t, f.dir)
+	worker := f.run()
+	done := f.startToolCall(context.Background(), worker, `{"text":"hello"}`)
+	request := f.pendingApproval(worker, "pending", nil)
+	f.call("POST", "/v1/requests/"+request.ID+"/reply", "", map[string]string{"answer": "allow"}, http.StatusOK, "")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool did not start")
+	}
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	close(release)
+	result := receive(t, done)
+	if result.code != http.StatusForbidden || calls.Load() != 1 || !strings.Contains(string(result.body), "may already have occurred") {
+		t.Fatalf("revoked write result %d %s after %d calls", result.code, result.body, calls.Load())
 	}
 }

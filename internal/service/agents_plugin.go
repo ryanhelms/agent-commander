@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync"
 
+	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/toolregistry"
@@ -246,10 +247,16 @@ func (s *service) registerAgentRoutes(mux *routeMux, operations *operationRoutes
 	} {
 		handler := s.handle(r.op)
 		if pattern == "POST /v1/runs" {
-			handler = s.bindingTools(s.hooked(hookRunStart, 1<<20, s.runStartHookSubject, handler))
+			handler = validatedRunStart(s.bindingTools(s.hooked(hookRunStart, 1<<20, s.runStartHookSubject, handler)))
 		}
 		mux.handle(pattern, r.auth, handler)
 	}
+	// The versioned binding reaches only the protected refusal handler.
+	// It does not enable protected execution or share the legacy handler.
+	operations.handle(mux, contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current(), System: true},
+		agentsoperations.DelegateID, agentsoperations.ProtectedDelegateVersion, "POST /v1/runs/{run}/delegations-v2", ownerOrWorker(WorkerSelf), s.protectedDelegateHandler())
+	// Protected run creation remains a distinct, refusal-only owner route.
+	mux.handle("POST /v1/protected-runs", ownerOnly, s.protectedRunHandler())
 	operations.handle(mux, contributions.Owner{ID: agentsPluginID, Version: buildinfo.Current(), System: true},
 		"commander.agents.delegate", 1, "POST /v1/runs/{run}/workers", ownerOrWorker(WorkerSelf), s.handle(s.delegate))
 }

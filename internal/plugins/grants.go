@@ -39,6 +39,13 @@ func readGrants(stateDir string) (grantFile, error) {
 	if err != nil {
 		return grantFile{}, err
 	}
+	return parseGrantFile(raw)
+}
+
+func parseGrantFile(raw []byte) (grantFile, error) {
+	if len(raw) > 64<<10 {
+		return grantFile{}, fmt.Errorf("%s is too large", grantsName)
+	}
 	var file grantFile
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -48,13 +55,21 @@ func readGrants(stateDir string) (grantFile, error) {
 	return file, nil
 }
 
-func writeGrants(stateDir string, file grantFile) error {
+func encodeGrants(file grantFile) ([]byte, error) {
 	file.Projects = slices.DeleteFunc(file.Projects, func(p grantProject) bool { return len(p.Tools) == 0 })
 	raw, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+func writeGrants(stateDir string, file grantFile) error {
+	raw, err := encodeGrants(file)
+	if err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(stateDir, grantsName), append(raw, '\n'))
+	return writePrivate(filepath.Join(stateDir, grantsName), raw)
 }
 
 // Grant authorizes one installed plugin tool version for a project checkout.
@@ -64,23 +79,7 @@ func Grant(stateDir, toolID string, version int, project string, settings json.R
 	if err != nil {
 		return err
 	}
-	if tool.Version != version {
-		return fmt.Errorf("plugin %s provides %s version %d, not %d", record.ID, toolID, tool.Version, version)
-	}
-	if err := validateSettings(record, settings); err != nil {
-		return err
-	}
-	clean := filepath.Clean(project)
-	if !filepath.IsAbs(clean) {
-		return errors.New("grant a project by its absolute path")
-	}
-	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
-		return fmt.Errorf("project %s must be an existing directory", clean)
-	}
-	value, err := json.Marshal(struct {
-		Version  int             `json:"version"`
-		Settings json.RawMessage `json:"settings,omitempty"`
-	}{version, settings})
+	clean, value, err := prepareGrant(record, tool, toolID, version, project, settings)
 	if err != nil {
 		return err
 	}
@@ -88,13 +87,68 @@ func Grant(stateDir, toolID string, version int, project string, settings json.R
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(file.Projects, func(p grantProject) bool { return filepath.Clean(p.Path) == clean })
+	if err := applyGrant(&file, clean, toolID, value); err != nil {
+		return err
+	}
+	return writeGrants(stateDir, file)
+}
+
+// GrantSnapshot applies the existing plugin-grant validation and mutation to
+// one explicit grant-file snapshot using caller-supplied installed records.
+// The caller must supply a trusted current plugin generation, authorize the
+// change and commit the returned bytes atomically. This is not a grant or a
+// store by itself. Legacy JSON parsing semantics are unchanged.
+func GrantSnapshot(raw []byte, installed []Record, toolID string, version int, project string, settings json.RawMessage) ([]byte, error) {
+	record, tool, err := findToolInRecords(installed, toolID)
+	if err != nil {
+		return nil, err
+	}
+	clean, value, err := prepareGrant(record, tool, toolID, version, project, settings)
+	if err != nil {
+		return nil, err
+	}
+	file, err := parseGrantFile(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyGrant(&file, clean, toolID, value); err != nil {
+		return nil, err
+	}
+	return encodeGrants(file)
+}
+
+func prepareGrant(record Record, tool ToolRecord, toolID string, version int, project string, settings json.RawMessage) (string, json.RawMessage, error) {
+	if tool.Version != version {
+		return "", nil, fmt.Errorf("plugin %s provides %s version %d, not %d", record.ID, toolID, tool.Version, version)
+	}
+	if err := validateSettings(record, settings); err != nil {
+		return "", nil, err
+	}
+	clean := filepath.Clean(project)
+	if !filepath.IsAbs(clean) {
+		return "", nil, errors.New("grant a project by its absolute path")
+	}
+	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
+		return "", nil, fmt.Errorf("project %s must be an existing directory", clean)
+	}
+	value, err := json.Marshal(struct {
+		Version  int             `json:"version"`
+		Settings json.RawMessage `json:"settings,omitempty"`
+	}{version, settings})
+	return clean, value, err
+}
+
+func applyGrant(file *grantFile, project, toolID string, value json.RawMessage) error {
+	index := slices.IndexFunc(file.Projects, func(p grantProject) bool { return filepath.Clean(p.Path) == project })
 	if index < 0 {
-		file.Projects = append(file.Projects, grantProject{Path: clean, Tools: map[string]json.RawMessage{}})
+		file.Projects = append(file.Projects, grantProject{Path: project, Tools: map[string]json.RawMessage{}})
 		index = len(file.Projects) - 1
 	}
+	if file.Projects[index].Tools == nil {
+		return errors.New("project tool grants must be an object")
+	}
 	file.Projects[index].Tools[toolID] = value
-	return writeGrants(stateDir, file)
+	return nil
 }
 
 // Revoke withdraws a tool from one project, or from every project when
@@ -111,6 +165,32 @@ func revokeTools(stateDir, project string, ids []string) error {
 	if err != nil {
 		return err
 	}
+	if !applyRevocations(&file, project, ids) {
+		return nil
+	}
+	return writeGrants(stateDir, file)
+}
+
+// RevokeSnapshot withdraws the selected tool IDs from one project, or every
+// project if project is empty. Passing all tools of a removed plugin matches
+// the existing removal behavior. With no changes, it returns the original
+// bytes unchanged. Commit and authorization are the caller's responsibility.
+func RevokeSnapshot(raw []byte, project string, ids []string) ([]byte, bool, error) {
+	if project != "" {
+		project = filepath.Clean(project)
+	}
+	file, err := parseGrantFile(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	if !applyRevocations(&file, project, ids) {
+		return bytes.Clone(raw), false, nil
+	}
+	updated, err := encodeGrants(file)
+	return updated, true, err
+}
+
+func applyRevocations(file *grantFile, project string, ids []string) bool {
 	changed := false
 	for _, p := range file.Projects {
 		if project != "" && filepath.Clean(p.Path) != project {
@@ -123,10 +203,7 @@ func revokeTools(stateDir, project string, ids []string) error {
 			}
 		}
 	}
-	if !changed {
-		return nil
-	}
-	return writeGrants(stateDir, file)
+	return changed
 }
 
 func findTool(stateDir, toolID string) (Record, ToolRecord, error) {
@@ -134,6 +211,10 @@ func findTool(stateDir, toolID string) (Record, ToolRecord, error) {
 	if err != nil {
 		return Record{}, ToolRecord{}, err
 	}
+	return findToolInRecords(installed, toolID)
+}
+
+func findToolInRecords(installed []Record, toolID string) (Record, ToolRecord, error) {
 	for _, r := range installed {
 		for _, t := range r.Tools {
 			if t.ID == toolID {
@@ -183,6 +264,20 @@ func Grants(stateDir string) ([]ProjectGrant, error) {
 	if err != nil {
 		return nil, err
 	}
+	return listGrants(file), nil
+}
+
+// GrantsSnapshot lists grants from explicit snapshot bytes with the same
+// legacy filtering and ordering as Grants. It grants no authority.
+func GrantsSnapshot(raw []byte) ([]ProjectGrant, error) {
+	file, err := parseGrantFile(raw)
+	if err != nil {
+		return nil, err
+	}
+	return listGrants(file), nil
+}
+
+func listGrants(file grantFile) []ProjectGrant {
 	var out []ProjectGrant
 	for _, p := range file.Projects {
 		ids := make([]string, 0, len(p.Tools))
@@ -191,6 +286,13 @@ func Grants(stateDir string) ([]ProjectGrant, error) {
 		}
 		slices.Sort(ids)
 		for _, id := range ids {
+			// The live tool registry also accepts a bare positive version.
+			// Include those legacy entries even when a tool is unavailable.
+			var version int
+			if json.Unmarshal(p.Tools[id], &version) == nil && version > 0 {
+				out = append(out, ProjectGrant{Project: filepath.Clean(p.Path), Tool: id, Version: version})
+				continue
+			}
 			var value struct {
 				Version  int             `json:"version"`
 				Settings json.RawMessage `json:"settings"`
@@ -201,5 +303,5 @@ func Grants(stateDir string) ([]ProjectGrant, error) {
 			out = append(out, ProjectGrant{Project: filepath.Clean(p.Path), Tool: id, Version: value.Version, Settings: value.Settings})
 		}
 	}
-	return out, nil
+	return out
 }

@@ -258,6 +258,9 @@
         },
         "name": {
           "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
         }
       },
       "required": [
@@ -2428,6 +2431,262 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/protected-runs",
+      "classes": ["owner"],
+      "today": {
+        "accepts": ["owner"],
+        "check": "The route refuses worker, device and hosted requests before reading their bodies. An owner request with valid input returns 503 until protected execution is available. This is not a protected-policy decision; no project or receipt lookup, hook, state change or launch occurs."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "At most 1 MiB of UTF-8 JSON. Exact decoded field names only; duplicate names, invalid Unicode and non-string values are rejected. project_id and task must be nonempty after trimming whitespace. Any Idempotency-Key header is rejected; an optional body idempotency_key is at most 256 UTF-8 bytes. client is a request setting, not identity evidence.",
+          "properties": {
+            "project_id": {"type": "string", "minLength": 1},
+            "task": {"type": "string", "minLength": 1},
+            "client": {"type": "string"},
+            "idempotency_key": {"type": "string"}
+          },
+          "required": ["project_id", "task"]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {"error": {"type": "string"}},
+          "required": ["error"]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces",
+      "classes": ["owner"],
+      "today": {
+        "accepts": ["owner"],
+        "check": "The owner can list local workspaces."
+      },
+      "request": {"none": true},
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workspaces": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                "required": ["id", "name"]
+              }
+            }
+          },
+          "required": ["workspaces"]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{workspace}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{workspace}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/projects",
       "classes": [
@@ -2438,6 +2697,9 @@
           "owner"
         ],
         "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "query": {
+        "workspace_id": "optional exact workspace selector; a successful filtered response acknowledges it in applied_filter"
       },
       "request": {
         "none": true
@@ -2451,6 +2713,17 @@
               "items": {
                 "$ref": "#/$defs/Project"
               }
+            },
+            "applied_filter": {
+              "type": "object",
+              "properties": {
+                "workspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspace_id"
+              ]
             }
           },
           "required": [
@@ -2581,9 +2854,12 @@
           "owner",
           "worker-project"
         ],
-        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads runs whose path equals its own run's path"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads its own run and runs with the same nonempty project ID and path"
       },
-      "gap": "A worker can read every run on the same project path, including other runs' workers and requests.",
+      "gap": "A worker can read other runs in the same project and path, including their workers and requests.",
+      "query": {
+        "project_id": "optional exact project selector; a successful filtered response acknowledges it in applied_filter"
+      },
       "request": {
         "none": true
       },
@@ -2596,6 +2872,17 @@
               "items": {
                 "$ref": "#/$defs/Run"
               }
+            },
+            "applied_filter": {
+              "type": "object",
+              "properties": {
+                "project_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project_id"
+              ]
             }
           },
           "required": [
@@ -2752,6 +3039,46 @@
       "response": {
         "json": {
           "$ref": "#/$defs/Run"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/delegations-v2",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-self"
+        ],
+        "check": "A worker token is checked against its own run before the body is read; foreign and missing runs are denied equally. The owner may name a parent in the run or default to its coordinator; a worker token must name itself. An inactive run or stopping or ended parent returns 409. Requests passing these checks return 503 until protected execution is available; this response is not a protected-policy decision. No worker or retry receipt is created."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "At most 1 MiB of UTF-8 JSON. Only the exact decoded field names are accepted; duplicate names, invalid Unicode and non-string values are rejected. Name and task must be nonempty after trimming whitespace. Multiple Idempotency-Key header instances and any comma in that header are rejected; a JSON body key is opaque and may contain commas.",
+          "properties": {
+            "name": {"type": "string", "minLength": 1, "description": "Must be nonempty after trimming whitespace."},
+            "task": {"type": "string", "minLength": 1, "description": "Must be nonempty after trimming whitespace."},
+            "parent_id": {"type": "string"},
+            "client": {"type": "string"},
+            "host": {"type": "string"},
+            "kind": {"enum": ["", "research", "review", "coding"]},
+            "idempotency_key": {"type": "string", "description": "At most 256 UTF-8 bytes when used; an empty value is absent."}
+          },
+          "required": ["name", "task"]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {"error": {"type": "string"}},
+          "required": ["error"]
         }
       }
     },

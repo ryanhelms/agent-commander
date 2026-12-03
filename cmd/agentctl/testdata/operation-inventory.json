@@ -104,6 +104,37 @@
       ]
     },
     {
+      "name": "delegate-protected",
+      "dispatcher": "call",
+      "in_usage": true,
+      "options": [
+        {
+          "field": "client",
+          "name": "client",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "host",
+          "name": "host",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "idempotency_key",
+          "name": "idempotency-key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "kind",
+          "name": "kind",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
       "name": "follow-up",
       "dispatcher": "call",
       "in_usage": true
@@ -219,6 +250,11 @@
       "in_usage": true
     },
     {
+      "name": "run-protected",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
       "name": "runner",
       "dispatcher": "run",
       "in_usage": false
@@ -285,6 +321,16 @@
     },
     {
       "name": "withdraw-question",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "worker-gateway-stdio",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "workspace",
       "dispatcher": "call",
       "in_usage": true
     }
@@ -515,6 +561,14 @@
       "hosted": false
     },
     {
+      "pattern": "GET /v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
       "pattern": "GET /v1/runs",
       "classes": [
         "owner",
@@ -639,6 +693,22 @@
     },
     {
       "pattern": "GET /v1/workers/{worker}/tool-details",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workspaces",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workspaces/{workspace}/roots/{host}",
       "classes": [
         "owner"
       ],
@@ -846,6 +916,22 @@
       "hosted": false
     },
     {
+      "pattern": "POST /v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/protected-runs",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
       "pattern": "POST /v1/requests/{qid}/reconcile",
       "classes": [
         "owner",
@@ -869,6 +955,15 @@
         "owner"
       ],
       "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/delegations-v2",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
       "hosted": false
     },
     {
@@ -1165,6 +1260,14 @@
       "hosted": false
     },
     {
+      "pattern": "POST /v1/workspaces/{workspace}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
       "pattern": "PUT /v1/harnesses/{id}/settings",
       "classes": [
         "owner"
@@ -1334,6 +1437,57 @@
         "type": "object"
       },
       "schema_sha256": "242e742b27be9ecbbe0c4cf0732da431302668b869f367e97f1a15e5752ef59b",
+      "output_schema": null
+    },
+    {
+      "name": "commander_delegate_protected",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "requested client",
+            "type": "string"
+          },
+          "host": {
+            "description": "requested host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "research, review, or coding",
+            "enum": [
+              "",
+              "research",
+              "review",
+              "coding"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "task": {
+            "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "task"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "d293c75b9c492f614748108e4980512d88fce645b5fc0f8e0d5861875dbbfb40",
       "output_schema": null
     },
     {
@@ -1875,6 +2029,367 @@
         "retry": "idempotency_key",
         "version": 1
       }
+    },
+    {
+      "owner": "commander.agents",
+      "id": "commander.agents.delegate",
+      "version": 2,
+      "route": "POST /v1/runs/{run}/delegations-v2",
+      "operation": {
+        "authority": {
+          "action": "agent.delegate"
+        },
+        "description": "Request protected delegation; the service may report that protected execution is unavailable.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.agents.delegate",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client": {
+              "description": "requested client",
+              "type": "string"
+            },
+            "host": {
+              "description": "requested host",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "research, review, or coding",
+              "enum": [
+                "",
+                "research",
+                "review",
+                "coding"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "parent_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "description": "A valid local API identifier segment: not dot or dot-dot and no slash, backslash, question mark, hash, or percent.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "task": {
+              "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id",
+            "name",
+            "task"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "type": "object"
+        },
+        "retry": "none",
+        "version": 2
+      }
+    },
+    {
+      "owner": "commander.workspaces",
+      "id": "commander.workspaces.projects.root.get",
+      "version": 1,
+      "route": "GET /v1/projects/{project}/roots/{host}",
+      "operation": {
+        "authority": {
+          "action": "project.root.read"
+        },
+        "description": "Read the effective project working root for a host.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.workspaces.projects.root.get",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "project_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "project_id",
+            "host"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "configured_root": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "workspace",
+                "inherited",
+                "overridden"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "retry": "none",
+        "version": 1
+      }
+    },
+    {
+      "owner": "commander.workspaces",
+      "id": "commander.workspaces.projects.root.set",
+      "version": 1,
+      "route": "POST /v1/projects/{project}/roots/{host}",
+      "operation": {
+        "authority": {
+          "action": "project.root.write"
+        },
+        "description": "Set or clear a project working root for a host.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.workspaces.projects.root.set",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "project_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project_id",
+            "host",
+            "root"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "configured_root": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "workspace",
+                "inherited",
+                "overridden"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "retry": "none",
+        "version": 1
+      }
+    },
+    {
+      "owner": "commander.workspaces",
+      "id": "commander.workspaces.root.get",
+      "version": 1,
+      "route": "GET /v1/workspaces/{workspace}/roots/{host}",
+      "operation": {
+        "authority": {
+          "action": "workspace.root.read"
+        },
+        "description": "Read a workspace working root for a host.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.workspaces.root.get",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "workspace_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace_id",
+            "host"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "configured_root": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "workspace",
+                "inherited",
+                "overridden"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "retry": "none",
+        "version": 1
+      }
+    },
+    {
+      "owner": "commander.workspaces",
+      "id": "commander.workspaces.root.set",
+      "version": 1,
+      "route": "POST /v1/workspaces/{workspace}/roots/{host}",
+      "operation": {
+        "authority": {
+          "action": "workspace.root.write"
+        },
+        "description": "Set or clear a workspace working root for a host.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.workspaces.root.set",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "root": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace_id",
+            "host",
+            "root"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "configured_root": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "workspace",
+                "inherited",
+                "overridden"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "retry": "none",
+        "version": 1
+      }
     }
   ],
   "unresolved": [
@@ -1916,6 +2431,10 @@
     },
     {
       "scope": "cli/delegate-coding",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/delegate-protected",
       "reason": "subcommands and options are opaque"
     },
     {
@@ -2011,6 +2530,10 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/run-protected",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/runner",
       "reason": "subcommands and options are opaque"
     },
@@ -2064,6 +2587,14 @@
     },
     {
       "scope": "cli/withdraw-question",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/worker-gateway-stdio",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/workspace",
       "reason": "subcommands and options are opaque"
     },
     {
@@ -2128,6 +2659,14 @@
     },
     {
       "scope": "mcp/coordinator/commander_delegate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_delegate_protected",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_delegate_protected/output-schema",
       "reason": "output schema is not advertised"
     },
     {
@@ -2315,6 +2854,14 @@
       "reason": "output schema is not advertised"
     },
     {
+      "scope": "mcp/worker/commander_delegate_protected",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_delegate_protected/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
       "scope": "mcp/worker/commander_frontend_tools",
       "reason": "no verified operation adapter"
     },
@@ -2408,6 +2955,46 @@
     },
     {
       "scope": "operation/commander.agents.delegate@1/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "operation/commander.agents.delegate@2/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.agents.delegate@2/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.projects.root.get@1/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.projects.root.get@1/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.projects.root.set@1/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.projects.root.set@1/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.root.get@1/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.root.get@1/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.root.set@1/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.workspaces.root.set@1/mcp",
       "reason": "no verified MCP adapter"
     },
     {
@@ -2587,6 +3174,10 @@
       "reason": "no verified operation binding"
     },
     {
+      "scope": "route/GET /v1/workspaces",
+      "reason": "no verified operation binding"
+    },
+    {
       "scope": "route/PATCH /v1/plugins/{id}/{path...}",
       "reason": "no verified operation binding"
     },
@@ -2684,6 +3275,10 @@
     },
     {
       "scope": "route/POST /v1/projects",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/protected-runs",
       "reason": "no verified operation binding"
     },
     {

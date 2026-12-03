@@ -190,6 +190,22 @@ func (h *Handle) Get(project string) (json.RawMessage, error) {
 	return clone(value), err
 }
 
+// ValidateDocument checks supplied on-disk document bytes using the same
+// identity, version, migration and schema checks as Get. It neither reads nor
+// writes files or cached values. Registered migration callbacks run under the
+// store lock, as they do for Get; callers requiring read-only behavior must
+// use trusted callbacks without side effects.
+// It preserves Get's permissive JSON decoding, including case-insensitive
+// field aliases, and does not bound the complete envelope before decoding.
+// It is not strict migration validation and establishes neither provenance
+// nor authorization; callers must validate and bound untrusted input first.
+func (h *Handle) ValidateDocument(project string, data []byte) (json.RawMessage, int, error) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	value, version, err := h.validateDocument(project, data)
+	return clone(value), version, err
+}
+
 // Set stores value, or removes the stored value when value is nil. It is
 // durable when it returns, whatever happens to the service's run state
 // afterwards.
@@ -269,6 +285,24 @@ func (h *Handle) load(project string) (json.RawMessage, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	value, version, err := h.validateDocument(project, data)
+	if err != nil {
+		return nil, 0, err
+	}
+	if version == h.section.decl.Version {
+		// A migrated value is not cached, so the next read still sees the
+		// older file until a write replaces it.
+		h.section.values[project] = value
+	}
+	return value, version, nil
+}
+
+// validateDocument does not read files or use the section's value cache.
+// The caller holds the store lock.
+func (h *Handle) validateDocument(project string, data []byte) (json.RawMessage, int, error) {
+	if err := h.checkProject(project); err != nil {
+		return nil, 0, err
+	}
 	var doc Document
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, 0, fmt.Errorf("read %s: %w", h.describe(), err)
@@ -282,11 +316,6 @@ func (h *Handle) load(project string) (json.RawMessage, int, error) {
 	}
 	if value, err = h.check(value); err != nil {
 		return nil, 0, fmt.Errorf("read %s: %w", h.describe(), err)
-	}
-	if doc.Version == h.section.decl.Version {
-		// A migrated value is not cached, so the next read still sees the
-		// older file until a write replaces it.
-		h.section.values[project] = value
 	}
 	return value, doc.Version, nil
 }

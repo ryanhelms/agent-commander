@@ -84,6 +84,8 @@ extension CommanderTool {
         case .networkBoard: "Work task board"
         case .frontendTools: "List app tools"
         case .callFrontend: "Call app tool"
+        // A request only: the service may answer that protected execution is unavailable.
+        case .delegateProtected: "Request protected worker"
         }
     }
 
@@ -129,13 +131,15 @@ extension CommanderTool {
         case .networkBoard: "rectangle.split.3x1"
         case .frontendTools: "macwindow"
         case .callFrontend: "macwindow.badge.plus"
+        // No plus and no checkmark: the symbol names protection, not a worker that started.
+        case .delegateProtected: "lock.shield"
         }
     }
 
     var domain: Domain {
         switch self {
         case .ask, .wait, .withdrawQuestion, .reply, .reconcileReply: .question
-        case .delegate, .send, .interrupt, .stopWorker: .workers
+        case .delegate, .delegateProtected, .send, .interrupt, .stopWorker: .workers
         case .result, .commit, .integrate: .code
         case .status: .status
         case .listTools, .callTool: .extensions

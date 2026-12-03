@@ -15,24 +15,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentcommander.network/hostkit/argumentdigest"
 )
 
 // The tailnet adapter drives the local tailscale CLI. It never talks to the
 // control server directly. See design/COMMANDER-NETWORK-TAILNET.md.
 
 const (
-	tailnetStatusTimeout = 5 * time.Second
-	// tailnetKeyLoginTimeout stays below the tray server's 40 s write timeout.
-	tailnetKeyLoginTimeout     = 30 * time.Second
+	tailnetStatusTimeout       = 5 * time.Second
 	tailnetBrowserLoginTimeout = 10 * time.Minute
 	tailnetAuthURLWait         = 15 * time.Second
 	defaultRelayTag            = "tag:relay"
 )
 
 var (
-	errTailscaleMissing = errors.New("the Tailscale CLI is not installed")
-	dnsLabel            = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
-	tailnetPollInterval = 250 * time.Millisecond
+	errTailscaleMissing      = errors.New("the Tailscale CLI is not installed")
+	errTailnetKeyUnavailable = errors.New("Tailscale auth-key login is temporarily unavailable; use browser login")
+	dnsLabel                 = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	tailnetPollInterval      = 250 * time.Millisecond
 )
 
 // tailnetState tracks the one pending browser login.
@@ -101,6 +102,40 @@ type tailnetInput struct {
 	Tag         string `json:"tag"`
 }
 
+// tailnetJoinKey rejects JSON null instead of treating it as an omitted key.
+// The HTTP join decoder separately rejects duplicate or case-folded members.
+type tailnetJoinKey string
+
+func (k *tailnetJoinKey) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("invalid auth key")
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*k = tailnetJoinKey(value)
+	return nil
+}
+
+func decodeTailnetJoin(raw []byte) (tailnetInput, error) {
+	if err := argumentdigest.ValidateObjectMembersV1(raw); err != nil {
+		return tailnetInput{}, errors.New("invalid request")
+	}
+	var decoded struct {
+		LoginServer string         `json:"loginServer"`
+		AuthKey     tailnetJoinKey `json:"authKey"`
+		Hostname    string         `json:"hostname"`
+		Tag         string         `json:"tag"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&decoded); err != nil {
+		return tailnetInput{}, errors.New("invalid request")
+	}
+	return tailnetInput{LoginServer: decoded.LoginServer, AuthKey: string(decoded.AuthKey), Hostname: decoded.Hostname, Tag: decoded.Tag}, nil
+}
+
 func (m *Manager) tailnetVerb(ctx context.Context, verb string, in tailnetInput) (any, error) {
 	switch verb {
 	case "tailnet-status":
@@ -153,7 +188,8 @@ func (m *Manager) runTailscale(ctx context.Context, timeout time.Duration, args 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, cli, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if e = cmd.Run(); e != nil {
+	e = cmd.Run()
+	if e != nil {
 		return stdout.Bytes(), tailscaleError(args[0], e, stderr.String())
 	}
 	return stdout.Bytes(), nil
@@ -242,10 +278,13 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// TailnetJoin logs this Mac into a tailnet. With an auth key it waits for the
-// login and returns the new status. Without one it opens the login URL in the
-// system browser and returns it while the login continues in the background.
+// TailnetJoin opens the login URL in the system browser and returns it while
+// login continues in the background. Auth-key login is temporarily unavailable
+// until a credential handoff that cannot write into a checkout is verified.
 func (m *Manager) TailnetJoin(ctx context.Context, loginServer, authKey, hostname string) (any, error) {
+	if authKey != "" {
+		return nil, errTailnetKeyUnavailable
+	}
 	server, e := validLoginServer(loginServer)
 	if e != nil {
 		return nil, e
@@ -253,10 +292,6 @@ func (m *Manager) TailnetJoin(ctx context.Context, loginServer, authKey, hostnam
 	hostname = strings.TrimSpace(hostname)
 	if hostname != "" && !dnsLabel.MatchString(hostname) {
 		return nil, errors.New("the hostname must be one DNS label: letters, digits and hyphens")
-	}
-	authKey = strings.TrimSpace(authKey)
-	if strings.ContainsAny(authKey, "\r\n") {
-		return nil, errors.New("invalid auth key")
 	}
 	m.tailnet.mu.Lock()
 	if m.tailnet.pending {
@@ -286,24 +321,6 @@ func (m *Manager) TailnetJoin(ctx context.Context, loginServer, authKey, hostnam
 	args := []string{"login", "--login-server", server}
 	if hostname != "" {
 		args = append(args, "--hostname", hostname)
-	}
-
-	if authKey != "" {
-		f, e := os.CreateTemp(m.cfg.Dir, ".tailnet-key-*")
-		if e != nil {
-			return nil, e
-		}
-		path := f.Name()
-		defer os.Remove(path)
-		_, we := f.WriteString(authKey)
-		ce := f.Close()
-		if e = errors.Join(os.Chmod(path, 0600), we, ce); e != nil {
-			return nil, errors.New("could not store the auth key for the Tailscale CLI")
-		}
-		if _, e = m.runTailscale(ctx, tailnetKeyLoginTimeout, append(args, "--auth-key", "file:"+path)...); e != nil {
-			return nil, e
-		}
-		return m.TailnetStatus(ctx)
 	}
 
 	cli, e := m.tailscaleCLI()

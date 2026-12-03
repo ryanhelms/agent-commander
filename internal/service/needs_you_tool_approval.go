@@ -18,8 +18,10 @@ import (
 // registerNeedsYouRoutes sets. A coordinator's call to a write tool becomes a
 // request in its run, which Needs you shows with two choices. The call's
 // HTTP request stays open while it waits. Only the local owner's reply
-// approves it, and only that open request runs the tool, once: a timeout,
-// the caller leaving, a restart or any unknown state writes nothing.
+// approves it, and only that open request can dispatch the tool once. A
+// timeout or departure observed while awaiting approval prevents dispatch;
+// restart retires pending approvals. Any failure after dispatch may follow an
+// external side effect.
 
 const (
 	// ToolApprovalKind is the Question kind of a write tool call waiting
@@ -55,6 +57,11 @@ func toolCallDigest(scope toolregistry.Scope, project string, d toolregistry.Des
 // call; otherwise the refusal says why. The request is consumed either way,
 // so an approval runs the tool at most once.
 func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scope, generation *toolGeneration, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal) {
+	return s.awaitToolApprovalWithPersist(ctx, scope, generation, d, args, toolApprovalWait, s.persist)
+}
+
+// persist must commit under s.mu; production always passes s.persist.
+func (s *service) awaitToolApprovalWithPersist(ctx context.Context, scope toolregistry.Scope, generation *toolGeneration, d toolregistry.Descriptor, args map[string]any, wait time.Duration, persist func() error) (bool, ToolRefusal) {
 	project := scope.ProjectPath
 	canonical, err := json.Marshal(args)
 	if err != nil {
@@ -84,7 +91,7 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 		state.toolApprovals = map[string]string{}
 	}
 	state.toolApprovals[q.ID] = callDigest
-	if err := s.persist(); err != nil {
+	if err := persist(); err != nil {
 		run.Requests = run.Requests[:len(run.Requests)-1]
 		delete(state.toolApprovals, q.ID)
 		s.mu.Unlock()
@@ -92,7 +99,8 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 	}
 	s.mu.Unlock()
 
-	timer := time.NewTimer(toolApprovalWait)
+	deadline := time.Now().Add(wait)
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	ended := ""
 	for ended == "" {
@@ -122,27 +130,55 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 	defer s.mu.Unlock()
 	delete(state.toolApprovals, q.ID)
 	_, current := s.question(q.ID)
-	if current == nil {
-		return false, refusedBy("cancelled", "The approval request is gone, so the call did not run.", q.ID)
-	}
-	if current.Status == "pending" {
+	// The change notification can win select even when the deadline or
+	// cancellation is also ready. Check both again before using an answer.
+	ended = approvalWaitEnd(ended, ctx.Err() != nil, deadline, time.Now())
+	approved, refusal := resolveToolApproval(current, ended, callDigest, q.ID)
+	if current != nil && current.Status == "pending" {
 		current.Status = "cancelled"
-		if err := s.persist(); err != nil {
+		if err := persist(); err != nil {
 			log.Printf("cannot persist the end of tool approval %s: %v", q.ID, err)
 		}
-		if ended == "expired" {
-			return false, refusedBy("expired", fmt.Sprintf("Nobody answered within %s, so the call did not run.", toolApprovalWait), q.ID)
-		}
-		return false, refusedBy("cancelled", "The call ended before anyone answered, so it did not run.", q.ID)
+	}
+	return approved, refusal
+}
+
+func approvalWaitEnd(ended string, cancelled bool, deadline, now time.Time) string {
+	if ended != "" {
+		return ended
+	}
+	if cancelled {
+		return "cancelled"
+	}
+	if !now.Before(deadline) {
+		return "expired"
+	}
+	return ""
+}
+
+// resolveToolApproval preserves a recorded answer, but an observed expiry or
+// cancellation cannot authorize dispatch even if the answer arrived later.
+func resolveToolApproval(current *Question, ended, callDigest, id string) (bool, ToolRefusal) {
+	if ended == "expired" {
+		return false, refusedBy("expired", fmt.Sprintf("The approval wait expired after %s, so the call did not run.", toolApprovalWait), id)
+	}
+	if ended != "" {
+		return false, refusedBy("cancelled", "The call ended before approval could be used, so it did not run.", id)
+	}
+	if current == nil {
+		return false, refusedBy("cancelled", "The approval request is gone, so the call did not run.", id)
+	}
+	if current.Status == "pending" {
+		return false, refusedBy("cancelled", "The call ended before anyone answered, so it did not run.", id)
 	}
 	if current.Status == "answered" && current.Answer == toolApprovalAllow &&
 		current.ToolCall != nil && current.ToolCall.Digest == callDigest {
 		return true, ToolRefusal{}
 	}
 	if current.Status == "answered" && current.Answer == toolApprovalDeny {
-		return false, refusedBy("person", "The person refused this call in Needs you.", q.ID)
+		return false, refusedBy("person", "The person refused this call in Needs you.", id)
 	}
-	return false, refusedBy("cancelled", "The approval request was cancelled, so the call did not run.", q.ID)
+	return false, refusedBy("cancelled", "The approval request was cancelled, so the call did not run.", id)
 }
 
 // checkToolApprovalReply refuses a reply to a tool_approval request from

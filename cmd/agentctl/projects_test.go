@@ -1,10 +1,18 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"agentcommander/internal/service"
 )
 
 func TestProjectCLI(t *testing.T) {
@@ -23,6 +31,7 @@ func TestProjectCLI(t *testing.T) {
 		want                     map[string]string
 	}{
 		{"list", "GET", "/v1/projects", "", []string{"project", "list"}, nil},
+		{"list workspace", "GET", "/v1/projects?workspace_id=w%2B1%26two", "", []string{"project", "list", "--workspace", "w+1&two"}, nil},
 		{"open working directory", "POST", "/v1/projects", "project", []string{"project", "open", "--open"}, map[string]string{"path": cwd}},
 		{"open explicit directory", "POST", "/v1/projects", "", []string{"project", "open", "nested checkout"}, map[string]string{"path": checkout}},
 		{"run working directory", "POST", "/v1/runs", "run", []string{"run", "--open", "--cwd", "Inspect the folder"}, map[string]string{
@@ -48,6 +57,114 @@ func TestProjectCLI(t *testing.T) {
 				t.Fatalf("got %#v, want %#v", input, tc.want)
 			}
 		})
+	}
+}
+
+func TestProjectListRejectsInvalidWorkspaceArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"project", "list", "--workspace"},
+		{"project", "list", "--workspace", ""},
+		{"project", "list", "--workspace", string([]byte{'w', '-', 0xff})},
+		{"project", "list", "--workspace", "w-1", "extra"},
+		{"project", "list", "--other", "w-1"},
+	} {
+		if _, err := projectCommand.call(args); err == nil {
+			t.Errorf("accepted invalid project listing arguments %q", args)
+		}
+	}
+}
+
+func TestProjectListWorkspaceUTF8(t *testing.T) {
+	call, err := projectCommand.call([]string{"project", "list", "--workspace", "w-\ufffd"})
+	if err != nil || call.method != "GET" || call.path != "/v1/projects?workspace_id=w-%EF%BF%BD" {
+		t.Fatalf("unexpected workspace selection: %+v, %v", call, err)
+	}
+}
+
+func TestProjectRootCommandsAppearInHelp(t *testing.T) {
+	help := usageText()
+	for _, line := range []string{"agentctl project root get PROJECT HOST", "agentctl project root set PROJECT HOST ROOT"} {
+		if !strings.Contains(help, line) {
+			t.Errorf("help is missing %q", line)
+		}
+	}
+}
+
+func TestProjectListWorkspaceRealService(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ac-project-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	handler, err := service.New(filepath.Join(dir, "state"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/v1/workspaces", nil))
+	var workspaces struct {
+		Workspaces []struct {
+			ID string `json:"id"`
+		} `json:"workspaces"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &workspaces); w.Code != http.StatusOK || err != nil || len(workspaces.Workspaces) != 1 {
+		t.Fatalf("workspace response %d %s: %v", w.Code, w.Body.String(), err)
+	}
+	socket := filepath.Join(dir, "service.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: handler}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	t.Setenv("AGENT_COMMANDER_SOCKET", socket)
+	t.Setenv("AGENT_COMMANDER_HOME", dir)
+	t.Setenv("AGENT_COMMANDER_TOKEN", "")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = writer
+	t.Cleanup(func() { os.Stdout = oldStdout })
+	runErr := run([]string{"project", "list", "--workspace", workspaces.Workspaces[0].ID})
+	_ = writer.Close()
+	os.Stdout = oldStdout
+	output, readErr := io.ReadAll(reader)
+	_ = reader.Close()
+	var result struct {
+		Projects []json.RawMessage `json:"projects"`
+	}
+	decodeErr := json.Unmarshal(output, &result)
+	if runErr != nil || readErr != nil || decodeErr != nil || result.Projects == nil || len(result.Projects) != 0 {
+		t.Fatalf("project list output %q, run %v, read %v", output, runErr, readErr)
+	}
+}
+
+func TestRunListProjectArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		path string
+	}{
+		{[]string{"list"}, "/v1/runs"},
+		{[]string{"list", "--project", "p+one"}, "/v1/runs?project_id=p%2Bone"},
+		{[]string{"list", "--project", "p-\ufffd"}, "/v1/runs?project_id=p-%EF%BF%BD"},
+	} {
+		call, err := listCommand.call(tc.args)
+		if err != nil || call.method != "GET" || call.path != tc.path {
+			t.Errorf("%q returned %+v, %v", tc.args, call, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"list", "--project"}, {"list", "--project", ""},
+		{"list", "--project", "../other"}, {"list", "--project", " p-one"},
+		{"list", "--project", string([]byte{'p', '-', 0xff})},
+		{"list", "--project", "p-one\n"}, {"list", "--project", "p-one", "extra"},
+	} {
+		if _, err := listCommand.call(args); err == nil {
+			t.Errorf("accepted invalid run listing arguments %q", args)
+		}
 	}
 }
 

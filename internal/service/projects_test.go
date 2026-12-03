@@ -3,8 +3,12 @@ package service
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -87,6 +91,40 @@ func TestDirectoryProjects(t *testing.T) {
 	}
 }
 
+func TestRunProjectDisplayName(t *testing.T) {
+	stateDir := t.TempDir()
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := legacyDatabase{Projects: []*Project{{ID: "p-named", Name: "Named project", Path: checkout}}}
+	if err := writeStateJSON(filepath.Join(stateDir, "state.json"), old); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(stateDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fixture{t: t, api: api}
+	for _, tc := range []struct {
+		name  string
+		input map[string]string
+		want  string
+	}{
+		{"registered project", map[string]string{"project_id": "p-named", "task": "Plan"}, "Named project"},
+		{"explicit label", map[string]string{"project_id": "p-named", "project": "Custom run label", "task": "Plan"}, "Custom run label"},
+		{"legacy path", map[string]string{"path": checkout, "task": "Plan"}, filepath.Base(checkout)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var run Run
+			body := f.call("POST", "/v1/runs", "", tc.input, http.StatusCreated, "")
+			if err := json.Unmarshal(body, &run); err != nil || run.Project != tc.want || run.ProjectID != "p-named" {
+				t.Fatalf("unexpected run: %s (%v); want project name %q", body, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	stateDir := t.TempDir()
 	missingPath := filepath.Join(stateDir, "unavailable")
@@ -121,4 +159,155 @@ func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	}
 	f := fixture{t: t, api: api}
 	f.call("POST", "/v1/runs", "", map[string]string{"project_id": p.ID, "task": "Plan"}, http.StatusBadRequest, "")
+}
+
+func TestLegacyProjectsKeepIdentityInPersonalWorkspace(t *testing.T) {
+	stateDir := t.TempDir()
+	checkout := t.TempDir()
+	statePath := filepath.Join(stateDir, "state.json")
+	old := legacyDatabase{Projects: []*Project{{ID: "p-existing", Name: "Existing", Path: checkout}}, Runs: []*Run{}}
+	if err := writeStateJSON(statePath, old); err != nil {
+		t.Fatal(err)
+	}
+	var workspaceID string
+	for range 2 {
+		api, err := New(stateDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := fixture{t: t, api: api}
+		var response struct {
+			Workspaces []LocalWorkspace `json:"workspaces"`
+		}
+		body := f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, "")
+		if err := json.Unmarshal(body, &response); err != nil || len(response.Workspaces) != 1 {
+			t.Fatalf("invalid workspaces %s: %v", body, err)
+		}
+		if response.Workspaces[0].ID == "" {
+			t.Fatal("personal workspace has no stable ID")
+		}
+		if workspaceID == "" {
+			workspaceID = response.Workspaces[0].ID
+		}
+		if response.Workspaces[0].ID != workspaceID {
+			t.Fatal("workspace identity changed on restart")
+		}
+		var projects struct {
+			Projects []Project `json:"projects"`
+		}
+		body = f.call("GET", "/v1/projects", "", nil, http.StatusOK, "")
+		if err := json.Unmarshal(body, &projects); err != nil || len(projects.Projects) != 1 || projects.Projects[0].ID != "p-existing" || projects.Projects[0].WorkspaceID != workspaceID {
+			t.Fatalf("project identity or workspace changed: %s (%v)", body, err)
+		}
+		filtered := f.call("GET", "/v1/projects?workspace_id="+url.QueryEscape(workspaceID), "", nil, http.StatusOK, "")
+		var selection struct {
+			Projects      []Project         `json:"projects"`
+			AppliedFilter map[string]string `json:"applied_filter"`
+		}
+		if err := json.Unmarshal(filtered, &selection); err != nil || !reflect.DeepEqual(selection.Projects, projects.Projects) || !reflect.DeepEqual(selection.AppliedFilter, map[string]string{"workspace_id": workspaceID}) {
+			t.Fatalf("filtered legacy project changed across restart: %s, want %s (%v)", filtered, body, err)
+		}
+		f.call("GET", "/v1/workspaces", "invalid-token", nil, http.StatusForbidden, "")
+	}
+	if _, err := os.Stat(filepath.Join(checkout, ".agent-commander")); !os.IsNotExist(err) {
+		t.Fatalf("migration wrote to checkout: %v", err)
+	}
+}
+
+func TestProjectsWorkspaceFilter(t *testing.T) {
+	f := newFixture(t)
+	var workspace struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &workspace); err != nil || len(workspace.Workspaces) != 1 {
+		t.Fatalf("workspace list: %+v (%v)", workspace, err)
+	}
+	id := url.QueryEscape(workspace.Workspaces[0].ID)
+	var empty struct {
+		Projects      []Project         `json:"projects"`
+		AppliedFilter map[string]string `json:"applied_filter"`
+	}
+	if got := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, ""); json.Unmarshal(got, &empty) != nil || empty.Projects == nil || len(empty.Projects) != 0 || !reflect.DeepEqual(empty.AppliedFilter, map[string]string{"workspace_id": workspace.Workspaces[0].ID}) {
+		t.Fatalf("empty workspace: %s", got)
+	}
+	f.call("POST", "/v1/projects", "", map[string]string{"path": t.TempDir()}, http.StatusCreated, "")
+	all := f.call("GET", "/v1/projects", "", nil, http.StatusOK, "")
+	filtered := f.call("GET", "/v1/projects?workspace_id="+id, "", nil, http.StatusOK, "")
+	var allResult struct {
+		Projects []Project `json:"projects"`
+	}
+	var filteredResult struct {
+		Projects      []Project         `json:"projects"`
+		AppliedFilter map[string]string `json:"applied_filter"`
+	}
+	if err := json.Unmarshal(all, &allResult); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(filtered, &filteredResult); err != nil || !reflect.DeepEqual(allResult.Projects, filteredResult.Projects) || !reflect.DeepEqual(filteredResult.AppliedFilter, map[string]string{"workspace_id": workspace.Workspaces[0].ID}) {
+		t.Fatalf("workspace projects %s, want %s", filtered, all)
+	}
+	f.call("GET", "/v1/projects?workspace_id=missing", "", nil, http.StatusNotFound, "")
+	f.call("GET", "/v1/projects?workspace_id=", "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?workspace_id="+id+"&workspace_id="+id, "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?workspace_id=other;ignored&workspace_id="+id, "", nil, http.StatusBadRequest, "")
+	f.call("GET", "/v1/projects?unrelated=bad;value", "", nil, http.StatusBadRequest, "")
+	worker := f.run()
+	f.call("GET", "/v1/projects?workspace_id="+id, worker.Token, nil, http.StatusForbidden, "")
+	r := httptest.NewRequest("GET", "/v1/projects?workspace_id="+id, nil)
+	r.Header.Set(deviceHeader, "peer")
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("device request returned %d", w.Code)
+	}
+	if !slices.ContainsFunc(Routes(f.api), func(r Route) bool {
+		return r.Pattern == "GET /v1/projects" && slices.Equal(r.Classes, []AuthClass{ClassOwner}) && !r.Hosted
+	}) {
+		t.Fatal("project list must remain owner-only and unavailable to hosted clients")
+	}
+}
+
+func TestProjectsWorkspaceFilterExcludesOtherAssociations(t *testing.T) {
+	s := newSectionTestService(nil)
+	id := s.ensurePersonalWorkspace().ID
+	s.agentsState().Projects = []*Project{
+		{ID: "p-matching", WorkspaceID: id},
+		{ID: "p-other", WorkspaceID: "another-workspace"},
+	}
+	result, err := s.listProjects(httptest.NewRequest("GET", "/v1/projects?workspace_id="+url.QueryEscape(id), nil), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok := result.body.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected filtered project response: %#v", result.body)
+	}
+	projects, ok := body["projects"].([]*Project)
+	if !ok || !reflect.DeepEqual(body["applied_filter"], map[string]string{"workspace_id": id}) {
+		t.Fatalf("missing workspace filter acknowledgment: %#v", body)
+	}
+	if len(projects) != 1 || projects[0].ID != "p-matching" {
+		t.Fatalf("unexpected filtered projects: %+v", projects)
+	}
+}
+
+func TestPersonalWorkspaceExistsBeforeOpeningProject(t *testing.T) {
+	f := newFixture(t)
+	var first struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &first); err != nil || len(first.Workspaces) != 1 || first.Workspaces[0].ID == "" {
+		t.Fatalf("expected a personal workspace on first start: %+v (%v)", first, err)
+	}
+	api, err := New(f.dir, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.api = api
+	var restarted struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &restarted); err != nil || len(restarted.Workspaces) != 1 || restarted.Workspaces[0].ID != first.Workspaces[0].ID {
+		t.Fatalf("workspace identity changed on restart: %+v (%v)", restarted, err)
+	}
 }

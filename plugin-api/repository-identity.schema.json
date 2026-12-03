@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/repository-identity.schema.json",
+  "title": "Repository identity contract version 1",
+  "description": "A provider-backed repository identity. The host stores the authoritative identity and verifies it through the provider. Names, URLs and local paths are descriptive and can change; none proves identity or grants access.",
+  "type": "object",
+  "required": ["contract_version", "provider_id", "instance_id", "repository_id"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "provider_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "instance_id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+      "description": "A host-issued stable identifier for one configured provider instance."
+    },
+    "repository_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\s]+$",
+      "description": "The stable opaque identifier returned by the provider within this instance."
+    }
+  }
+}

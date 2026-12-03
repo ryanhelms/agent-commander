@@ -53,13 +53,22 @@ plugin-api/gen/*.go                         root        # build tool: writes the
 plugin-api/*.go                             kernel      # the contract ("Contract and SDKs")
 
 # --- Go: kernel packages ---
+internal/authorization/*.go                kernel      # generic authorization contract
+internal/brokertransport/*.go              kernel      # non-secret OS broker diagnostic transport
+internal/brokertransport/driver/*.go       kernel      # bounded diagnostic transport lifecycle
+cmd/commander-broker/anchorbridge/*.go     kernel      # non-secret broker anchor bridge
+internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
+internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
+internal/workspaceoperations/*.go          workspaces  # workspace operation adapters
+cmd/agentctl/working_roots_commands.go     workspaces  # working root CLI adapter
+cmd/agentctl/workspaces_commands.go        workspaces  # workspace CLI
 internal/contributions/*.go                 kernel      # the registry
-internal/argumentdigest/*.go                 kernel      # versioned canonical argument authentication primitive
 internal/events/*.go                        kernel      # the event bus
 internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
 internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14
 internal/toolregistry/*.go                  kernel      # the tools point
 internal/localapi/*.go                      kernel      # the service API core: the local socket client
+internal/peeridentity/*.go                  kernel      # platform Unix socket peer observations
 internal/buildinfo/*.go                     kernel      # build identity
 internal/hosted/*.go                        kernel      # auth for hosted HTTPS callers
 internal/notices/*.go                       kernel      # the notice bus (item 6.1)
@@ -71,10 +80,12 @@ internal/plugins/operations.go              operations  # the operations.entries
 internal/operationinventory/*.go            operations  # standalone operation inventory comparison
 cmd/operation-inventory-verify/*.go          operations  # conditional inventory verifier prototype
 internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
+internal/plugins/repository_providers.go    repositories # repository provider discovery
 internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
 internal/plugins/*.go                       kernel      # the plugin host
 
 # --- Go: feature packages ---
+internal/repositories/*.go                 repositories # source control identity providers
 internal/catalog/testfixture/*.go           exempt      # test fixture
 internal/catalog/*.go                       harnesses   # the ACP adapter catalog
 internal/acpprocessor/*.go                  harnesses   # acp.updates
@@ -87,6 +98,7 @@ internal/provider/harness_*.go              harnesses
 internal/provider/*.go                      agents      # run launch, runners, history
 internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
+internal/isolatedcontainer/*.go             agents      # unwired isolated container runtime
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
 internal/agentsoperations/delegategen/*.go  agents      # Agents delegation generator
@@ -104,6 +116,7 @@ internal/service/system_plugins.go          root        # the composition root: 
 internal/service/api.go                     kernel      # the service API core
 internal/service/routes.go                  kernel      # the route table and auth classes
 internal/service/store.go                   kernel      # the state store
+internal/service/credential_migration.go    kernel      # staged legacy worker credential migration
 internal/service/workspace_projection.go    kernel      # the projection, with a section per plugin
 internal/service/contributions.go           kernel      # the registry's service half
 internal/service/plugins.go                 kernel      # the plugin host's owner routes
@@ -124,6 +137,12 @@ internal/service/network_coordinator.go     network
 internal/service/network_plugin.go          network     # the Network plugin's route
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
+internal/service/workspaces_plugin.go       workspaces  # local workspace state and routes
+internal/service/working_roots.go           workspaces  # lexical working-root resolution
+internal/service/workspaces_operations.go   workspaces  # workspace operation contributions
+internal/service/workspaces_migration_validation.go workspaces # workspace migration preflight
+internal/service/paired_state_migration.go  workspaces  # paired service and workspace state staging
+internal/service/paired_state_references.go workspaces  # captured hierarchy reference classification
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/operation_points.go         operations  # shared operation contribution point
@@ -133,7 +152,9 @@ internal/service/hosts_plugin.go            hosts       # the Hosts plugin's rou
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
 # kernel package must get its own line.
 internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
+internal/service/state_migration.go          agents      # non-authoritative core state staging
 internal/service/agents_points.go           agents      # integrations.tasks and integrations.vcs (item 6.14)
+internal/service/repository_points.go       repositories # repository provider contribution point
 internal/service/agents_surface_points.go   agents      # the transcript, wall, PiP and composer points (items 6.9 to 6.11)
 internal/service/agui*.go                   agents
 internal/service/claude_progress.go         agents
@@ -149,6 +170,9 @@ internal/service/native_session.go          agents
 internal/service/operation_projection.go    agents
 internal/service/output_batch.go            agents
 internal/service/projects.go                agents
+internal/service/project_open_memory_support.go agents
+internal/service/scoped_list_memory_support.go agents
+internal/service/protected_run.go           agents      # protected run refusal route
 internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
 internal/service/prompt.go                  agents
 internal/service/provider_session.go        agents
@@ -161,10 +185,12 @@ internal/service/worker_telemetry.go        agents
 cmd/agentctl/host.go                        hosts
 cmd/agentctl/hosted.go                      hosts
 cmd/agentctl/projects.go                    agents
+cmd/agentctl/project_filter_response.go     agents
 cmd/agentctl/agents_status*.go              agents      # managed status command and tests
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
 cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
+cmd/agentctl/agents_run_protected.go        agents      # protected run refusal command
 cmd/agentctl/agents_result*.go              agents      # managed result command and tests
 cmd/agentctl/agents_commit*.go              agents      # managed coding commit command and tests
 cmd/agentctl/network_inbox*.go              network     # coordinator inbox command and tests
@@ -174,6 +200,7 @@ internal/frontendtools/*.go                 agents      # frontend call lifecycl
 cmd/agentctl/network_online*.go             network     # managed presence command and tests
 cmd/agentctl/network_receipt*.go            network     # coordinator receipt command and tests
 cmd/agentctl/network_board_list*.go         network     # managed board listing and tests
+cmd/agentctl/worker_gateway_stdio.go        agents      # isolated worker gateway transport
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait

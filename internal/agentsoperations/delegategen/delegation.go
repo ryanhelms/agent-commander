@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"agentcommander/internal/argumentdigest"
+	"agentcommander.network/hostkit/argumentdigest"
 )
 
 const Source = "internal/agentsoperations/delegate_bindings.json"
@@ -41,6 +41,13 @@ type delegateBinding struct {
 	MCPName        string          `json:"mcp_name"`
 	MCPDescription string          `json:"mcp_description"`
 	MCPRoles       []string        `json:"mcp_roles"`
+	Protected      struct {
+		CLIName        string          `json:"cli_name"`
+		MCPName        string          `json:"mcp_name"`
+		MCPDescription string          `json:"mcp_description"`
+		RouteSuffix    string          `json:"route_suffix"`
+		Operation      json.RawMessage `json:"operation"`
+	} `json:"protected"`
 }
 
 // objectKeys requires exact JSON spellings; encoding/json otherwise matches
@@ -88,8 +95,11 @@ func Code(raw []byte) ([]byte, error) {
 	if _, err := argumentdigest.CanonicalV1(raw); err != nil {
 		return nil, err
 	}
-	root, err := objectKeys(raw, []string{"version", "operation", "cli_run", "cli_parent", "mcp_run", "mcp_parent", "cli_empty", "mcp_empty", "mcp_kind", "fields", "cli_names", "mcp_name", "mcp_description", "mcp_roles"}, nil)
+	root, err := objectKeys(raw, []string{"version", "operation", "cli_run", "cli_parent", "mcp_run", "mcp_parent", "cli_empty", "mcp_empty", "mcp_kind", "fields", "cli_names", "mcp_name", "mcp_description", "mcp_roles", "protected"}, nil)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := objectKeys(root["protected"], []string{"cli_name", "mcp_name", "mcp_description", "route_suffix", "operation"}, nil); err != nil {
 		return nil, err
 	}
 	var rawFields []json.RawMessage
@@ -115,6 +125,48 @@ func Code(raw []byte) ([]byte, error) {
 	}
 	if !reflect.DeepEqual(b.CLINames, []string{"delegate", "delegate-coding"}) || b.MCPName != "commander_delegate" || b.MCPDescription != "Launch a managed worker under your assignment in this run." || !reflect.DeepEqual(b.MCPRoles, []string{"coordinator", "worker"}) || b.Version != 1 || b.CLIRun != "positional" || b.CLIParent != "positional" || b.MCPRun != "session" || b.MCPParent != "session" || b.CLIEmpty != "omit" || b.MCPEmpty != "include" || b.MCPKind != "string" {
 		return nil, fmt.Errorf("unsupported delegation adapter semantics")
+	}
+	if b.Protected.CLIName != "delegate-protected" || b.Protected.MCPName != "commander_delegate_protected" || b.Protected.RouteSuffix != "/delegations-v2" || b.Protected.MCPDescription != "Request protected delegation. The service may report that protected execution is unavailable." {
+		return nil, fmt.Errorf("unsupported protected delegation adapter semantics")
+	}
+	if _, err := objectKeys(b.Protected.Operation, []string{"id", "version", "description", "input_schema", "result_schema", "error_schema", "authority", "retry", "progress"}, nil); err != nil {
+		return nil, err
+	}
+	var protectedOp struct {
+		ID          string          `json:"id"`
+		Version     int             `json:"version"`
+		Description string          `json:"description"`
+		Input       json.RawMessage `json:"input_schema"`
+		Result      json.RawMessage `json:"result_schema"`
+		Error       json.RawMessage `json:"error_schema"`
+		Authority   json.RawMessage `json:"authority"`
+		Retry       string          `json:"retry"`
+		Progress    string          `json:"progress"`
+	}
+	if err := json.Unmarshal(b.Protected.Operation, &protectedOp); err != nil {
+		return nil, err
+	}
+	if protectedOp.ID != "commander.agents.delegate" || protectedOp.Version != 2 || protectedOp.Retry != "none" || protectedOp.Progress != "none" || utf8.RuneCountInString(protectedOp.Description) > 1024 || !descriptionNonspace.MatchString(protectedOp.Description) {
+		return nil, fmt.Errorf("unsupported protected operation metadata")
+	}
+	for _, item := range []struct {
+		name     string
+		got      json.RawMessage
+		expected string
+	}{
+		{"input_schema", protectedOp.Input, `{"type":"object","additionalProperties":false,"required":["run_id","name","task"],"properties":{"run_id":{"type":"string","minLength":1,"description":"A valid local API identifier segment: not dot or dot-dot and no slash, backslash, question mark, hash, or percent."},"parent_id":{"type":"string"},"name":{"type":"string","minLength":1,"description":"Must contain a non-whitespace character after Unicode whitespace trimming."},"task":{"type":"string","minLength":1,"description":"Must contain a non-whitespace character after Unicode whitespace trimming."},"client":{"type":"string","description":"requested client"},"host":{"type":"string","description":"requested host"},"kind":{"type":"string","description":"research, review, or coding","enum":["","research","review","coding"]},"idempotency_key":{"type":"string","description":"Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted."}}}`},
+		{"result_schema", protectedOp.Result, `{"type":"object"}`},
+		{"error_schema", protectedOp.Error, `{"type":"object"}`},
+		{"authority", protectedOp.Authority, `{"action":"agent.delegate"}`},
+	} {
+		actual, err := argumentdigest.CanonicalV1(item.got)
+		if err != nil {
+			return nil, fmt.Errorf("unsupported protected %s", item.name)
+		}
+		expected, err := argumentdigest.CanonicalV1([]byte(item.expected))
+		if err != nil || !bytes.Equal(actual, expected) {
+			return nil, fmt.Errorf("unsupported protected %s", item.name)
+		}
 	}
 	var op struct {
 		ID          string `json:"id"`
@@ -221,10 +273,17 @@ func Code(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	protectedDesc, err := json.MarshalIndent(json.RawMessage(b.Protected.Operation), "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	var out bytes.Buffer
 	fmt.Fprintln(&out, "// Code generated from internal/agentsoperations/delegate_bindings.json by make generate. DO NOT EDIT.\n\npackage agentsoperations\n\nimport \"encoding/json\"")
 	fmt.Fprintf(&out, "\nconst ( DelegateCLIName = %q; DelegateCodingCLIName = %q; DelegateMCPName = %q; DelegateMCPDescription = %q )\n", b.CLINames[0], b.CLINames[1], b.MCPName, b.MCPDescription)
+	fmt.Fprintf(&out, "\nconst ( ProtectedDelegateCLIName = %q; ProtectedDelegateMCPName = %q; ProtectedDelegateMCPDescription = %q; ProtectedDelegateRouteSuffix = %q )\n", b.Protected.CLIName, b.Protected.MCPName, b.Protected.MCPDescription, b.Protected.RouteSuffix)
 	fmt.Fprintf(&out, "\nfunc DelegateDescriptor() json.RawMessage { return json.RawMessage(%s) }\n", strconvQuote(string(desc)))
+	fmt.Fprintf(&out, "\nconst ProtectedDelegateVersion = %d\n", protectedOp.Version)
+	fmt.Fprintf(&out, "\nfunc ProtectedDelegateDescriptor() json.RawMessage { return json.RawMessage(%s) }\n", strconvQuote(string(protectedDesc)))
 	fmt.Fprintln(&out, "\ntype DelegateInput struct {")
 	for _, f := range b.Fields {
 		tag := f.Field
@@ -238,6 +297,31 @@ func Code(raw []byte) ([]byte, error) {
 		}
 	}
 	fmt.Fprintln(&out, "}")
+	fmt.Fprintln(&out, "\ntype ProtectedDelegateInput struct {")
+	protectedDescriptions := map[string]string{"client": "requested client", "host": "requested host", "kind": "research, review, or coding", "idempotency_key": "Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted."}
+	for _, f := range b.Fields {
+		tag := f.Field
+		if f.MCP == "optional" {
+			tag += ",omitempty"
+			fmt.Fprintf(&out, "%s string `json:%q jsonschema:%q`\n", f.Go, tag, protectedDescriptions[f.Field])
+		} else {
+			fmt.Fprintf(&out, "%s string `json:%q`\n", f.Go, tag)
+		}
+	}
+	fmt.Fprintln(&out, "}")
+	var protectedInput map[string]any
+	if err := json.Unmarshal(protectedOp.Input, &protectedInput); err != nil {
+		return nil, err
+	}
+	protectedProperties := protectedInput["properties"].(map[string]any)
+	delete(protectedProperties, "run_id")
+	delete(protectedProperties, "parent_id")
+	protectedInput["required"] = []string{"name", "task"}
+	protectedSchema, err := json.Marshal(protectedInput)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&out, "\nfunc ProtectedDelegateMCPSchema() json.RawMessage { return json.RawMessage(%q) }\n", string(protectedSchema))
 	fmt.Fprintln(&out, "\nvar delegateCLIFields = map[string]bool{")
 	for _, f := range b.Fields {
 		fmt.Fprintf(&out, "%q: true,\n", f.Field)

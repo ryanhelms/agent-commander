@@ -14,9 +14,8 @@ import (
 )
 
 // The plan's acceptance check for item 1.5: disabling a plugin removes its
-// tools from the next coordinator and withdraws its contributions, a running
-// coordinator keeps its tools, the plugin's data stays, and enabling restores
-// the tools for the coordinator after that.
+// tools from coordinators and withdraws its contributions, the plugin's data
+// stays, and enabling restores the tools for a new coordinator.
 func TestDisableAndEnableApplyToTheNextCoordinator(t *testing.T) {
 	dir := t.TempDir()
 	record := installFakePlugin(t, dir)
@@ -65,8 +64,8 @@ func TestDisableAndEnableApplyToTheNextCoordinator(t *testing.T) {
 	if ids := f.scopedTools(disabled); len(ids) != 0 {
 		t.Fatalf("the coordinator started after disable lists %v", ids)
 	}
-	if ids := f.scopedTools(before); !slices.Equal(ids, granted) {
-		t.Fatalf("disabling took the tools from a running coordinator: %v", ids)
+	if ids := f.scopedTools(before); len(ids) != 0 {
+		t.Fatalf("disabled tools remained visible to a running coordinator: %v", ids)
 	}
 	if n := contributed(); n != 0 {
 		t.Fatalf("a disabled plugin still contributes %d entries", n)
@@ -84,6 +83,9 @@ func TestDisableAndEnableApplyToTheNextCoordinator(t *testing.T) {
 	enabled := f.run()
 	if ids := f.scopedTools(enabled); !slices.Equal(ids, granted) || contributed() != 2 {
 		t.Fatalf("enabled again: tools %v, %d contributions", ids, contributed())
+	}
+	if ids := f.scopedTools(before); len(ids) != 0 {
+		t.Fatalf("old implementation regained access after re-enabling: %v", ids)
 	}
 
 	f.call(http.MethodPost, "/v1/plugins/acme.absent/enable", "", nil, http.StatusNotFound, "")

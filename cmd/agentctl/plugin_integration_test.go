@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 // TestPluginToolsThroughAgentctlMCP installs the example Node plugin, grants
 // it to one checkout and calls it the way a coordinator does: through
 // agentctl mcp, commander_list_tools and commander_call_tool. It then grants a
-// tool while the service runs and checks that only the next coordinator sees it.
+// tool while the service runs and checks both the new grant and retirement of
+// previously pinned bindings after the grant generation changes.
 func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 	if os.Getenv("AGENT_COMMANDER_TEST_INTEGRATION") != "1" {
 		t.Skip("requires disposable Unix sockets and an agentctl stdio subprocess")
@@ -144,7 +146,8 @@ func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 		t.Fatalf("ungranted coordinator lists %v", ids)
 	}
 	// A grant made while the service runs reaches the next coordinator in that
-	// checkout. The coordinator already running keeps the tools it started with.
+	// checkout. Existing workers keep their startup tool list, but the old
+	// generation no longer authorizes calls after any grant-generation change.
 	if err := plugins.Grant(dir, "example.hello.project_files", 1, other, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +158,15 @@ func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 		t.Fatalf("coordinator started before the grant lists %v", ids)
 	}
 
-	raw, err := callMCP(ctx, coordinator, "commander_call_tool",
-		toolregistry.Invocation{ID: "example.hello.echo", Version: 1, Arguments: json.RawMessage(`{"text":"hi"}`)})
+	invocation := toolregistry.Invocation{ID: "example.hello.echo", Version: 1, Arguments: json.RawMessage(`{"text":"hi"}`)}
+	if _, err := callMCP(ctx, coordinator, "commander_call_tool", invocation); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("old grant generation still authorized: %v", err)
+	}
+	coordinator = connect(createRun(allowed))
+	if ids := listIDs(coordinator); !slices.Equal(ids, []string{"example.hello.echo", "example.hello.project_files"}) {
+		t.Fatalf("new coordinator lists %v", ids)
+	}
+	raw, err := callMCP(ctx, coordinator, "commander_call_tool", invocation)
 	if err != nil {
 		t.Fatal(err)
 	}
