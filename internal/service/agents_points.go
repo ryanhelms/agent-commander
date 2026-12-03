@@ -3,6 +3,8 @@ package service
 import (
 	"encoding/json"
 
+	"agentcommander/internal/agentsoperations"
+
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/plugins"
@@ -18,6 +20,9 @@ const agentsPluginID = "commander.agents"
 var gitIntegration = pluginapi.VCSIntegration{
 	ID: agentsPluginID + ".git", Name: "Git", Website: "https://git-scm.com", Markers: []string{".git"},
 }
+
+// delegateOperation is the Agents-owned delegation contribution.
+var delegateOperation = agentsoperations.DelegateDescriptor()
 
 // registerAgentsPoints declares integrations.tasks and integrations.vcs and
 // contributes Git to the second (plugin platform, item 6.14). The same call
@@ -45,6 +50,9 @@ func registerAgentsPoints(registry *contributions.Registry) error {
 	if err != nil {
 		return err
 	}
-	_, err = registry.Put(owner, map[string][]json.RawMessage{plugins.VCSPoint: {git}})
+	_, err = registry.Put(owner, map[string][]json.RawMessage{
+		plugins.VCSPoint:       {git},
+		plugins.OperationPoint: {delegateOperation},
+	})
 	return err
 }

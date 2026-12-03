@@ -144,7 +144,7 @@ struct HarnessList: View {
         }
         .padding(10)
         .frame(minWidth: HarnessLayout.listMinimum, alignment: .leading)
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: harnesses.map(\.id))
     }
 }
@@ -219,13 +219,13 @@ struct HarnessDetail: View {
                     RecoveryNote(recovery: Self.recovery(for: failure, harness: harness))
                         .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop)
                         .accessibilityIdentifier("harness-recovery")
-                    ThemeRule()
+                    ThemeRegionRule()
                 }
                 if !harness.runBlocker.isEmpty {
                     Callout(symbol: "exclamationmark.triangle", title: "Runs can’t start with \(harness.name)",
                             detail: harness.runBlocker, tone: .attention)
                         .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop)
-                    ThemeRule()
+                    ThemeRegionRule()
                 }
                 band("Install") {
                     line("State", harness.installed ? "Installed" : "Not installed")
@@ -395,7 +395,7 @@ struct HarnessesPage: View {
             if context.isUnavailable {
                 unavailable
             } else if context.isLoading {
-                ShellNote(text: "Reading the harnesses on this Mac…", lamp: .waiting).themePanel()
+                ShellNote(text: "Reading the harnesses on this Mac…", lamp: .waiting).themeRegion()
             } else {
                 NetworkSplit {
                     HarnessList(title: HarnessPlace.title(place), harnesses: listed, empty: HarnessPlace.emptyNote(place),
@@ -426,6 +426,6 @@ struct HarnessesPage: View {
                 .accessibilityIdentifier("harnesses-retry")
         }
         .frame(maxWidth: 540, alignment: .leading)
-        .themePanel()
+        .themeRegion()
     }
 }

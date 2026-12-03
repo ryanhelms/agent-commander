@@ -421,8 +421,6 @@ func TestCallToolDoesNotRetryAfterConnectionLoss(t *testing.T) {
 }
 
 func TestCallToolSignalCancelsOpenStdin(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	dir, err := os.MkdirTemp("/tmp", "ac-call-signal-")
 	if err != nil {
 		t.Fatal(err)
@@ -442,24 +440,12 @@ func TestCallToolSignalCancelsOpenStdin(t *testing.T) {
 		signal os.Signal
 	}{{"interrupt", os.Interrupt}, {"terminate", syscall.SIGTERM}} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
 			cmd := callToolProcess(ctx, t, dir, socket, "run-1", "worker-1", "worker-token", "")
-			cmd.Stdin = nil
-			stdin, err := cmd.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer stdin.Close()
 			var output bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &output, &output
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := io.WriteString(stdin, `{`); err != nil {
-				t.Fatal(err)
-			}
-			// Leave the pipe open after an incomplete JSON value so the CLI is
-			// blocked reading it when the signal arrives.
-			time.Sleep(200 * time.Millisecond)
+			startChildReadingStdin(t, ctx, cmd)
 			if err := cmd.Process.Signal(tc.signal); err != nil {
 				t.Fatal(err)
 			}

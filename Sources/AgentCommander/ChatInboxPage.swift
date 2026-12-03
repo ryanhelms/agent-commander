@@ -508,7 +508,7 @@ struct ChatInboxList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.m) {
-                PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "AC Chat",
+                PageHeader(crumbs: crumbs, title: "AC Chat",
                            subtitle: content.summary) { EmptyView() }
                 HStack(spacing: Space.s) {
                     ShellSegments(options: ChatInboxView.allCases.map { view in

@@ -1190,7 +1190,7 @@ struct TeamsDirectoryPage: View {
                 ForEach(result.handles, id: \.self) { handle in
                     HStack(spacing: Space.xs + 2) {
                         ThemeAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
-                        ShellCellFigure(text: handle.multiplayerDisplay)
+                        ShellCellName(text: handle.multiplayerDisplay, keepsFigureDigits: true)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isStaticText)

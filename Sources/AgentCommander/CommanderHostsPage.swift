@@ -106,7 +106,7 @@ struct CommanderHostList: View {
                     .padding(.horizontal, Space.l - 1).padding(.top, Space.s)
                     .accessibilityIdentifier("hosts-list-recovery")
             }
-            ThemeRule().padding(.horizontal, 14).padding(.top, 14)
+            ThemeRegionRule().padding(.horizontal, 14).padding(.top, 14)
             HStack(spacing: Space.m) {
                 Image(systemName: "book").font(.system(size: theme.type.body.size - 1)).foregroundStyle(.theme(\.color.secondary))
                 VStack(alignment: .leading, spacing: 3) {
@@ -118,7 +118,7 @@ struct CommanderHostList: View {
             .padding(.horizontal, Space.l - 1).padding(.top, 10).padding(.bottom, 6)
         }
         .padding(10)
-        .themePanel()
+        .themeRegion()
     }
 }
 
@@ -208,16 +208,16 @@ struct CommanderHostDetail: View {
             HStack(alignment: .top, spacing: Space.l) {
                 if entry.isLocal {
                     FactColumn(label: "Connection", value: "Local socket")
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Runs on", value: "This Mac")
                 } else {
                     FactColumn(label: "Connection", value: "SSH socket")
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Version", value: entry.version ?? "Unknown", monospaced: true)
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     // The API number is short: its column hugs it and the others share the room.
                     FactColumn(label: "API", value: entry.api.map(String.init) ?? "Unknown", monospaced: true, hugs: true)
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Deployed", value: Self.deployed(entry.updated))
                 }
             }
@@ -227,7 +227,7 @@ struct CommanderHostDetail: View {
                     .padding(.horizontal, inset).padding(.bottom, theme.space.bandTop + 2)
                     .accessibilityIdentifier("host-recovery")
             }
-            ThemeRule()
+            ThemeRegionRule()
             HStack(spacing: 10) {
                 if entry.state == .connecting { ProgressView().controlSize(.small) } else {
                     Image(systemName: "waveform.path.ecg").font(.system(size: theme.pageType.meta.size))
@@ -243,9 +243,9 @@ struct CommanderHostDetail: View {
             }
             .padding(.horizontal, inset)
             .frame(minHeight: theme.space.controlHeightLarge + 31)
-            .background(theme.surface.footerFill.color)
+            .background(theme.page.footFill.color)
         }
-        .themePanel()
+        .themeRegion()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Host \(entry.name)")
     }

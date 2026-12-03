@@ -6,9 +6,15 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Added
 
+- Managed workers can invoke an active follow-up's app tool with `agentctl call-frontend`.
+
 - Managed workers can inspect and wait for run status with `agentctl status`.
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
 - Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
+- Managed coordinators can list shared workspaces and their cards with `agentctl network-board-list`.
+- Managed workers can list tools offered for their current frontend follow-up with `agentctl frontend-tools`.
+- Managed coordinators can list contacts and their shared resources with `agentctl network-online`.
+- Managed coordinators can retrieve network operation receipts with `agentctl network-receipt`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
@@ -16,6 +22,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Managed workers can ask retry-safe questions with `agentctl ask`.
 - Managed workers can send retry-safe follow-ups with `agentctl send`.
 - Managed workers can wait for an addressed question with `agentctl wait`.
+- Choose a client, host, assignment kind and retry key when delegating with `agentctl`.
 - Add your own tools as plugins. A plugin is a folder with a `plugin.json` manifest and a program that serves MCP over stdio, in any language. `agentctl plugin install` pins its files, and `agentctl plugin grant` makes a tool available to coordinators in one checkout. Plugins run as separate processes and never see Commander's credentials.
 - Managed coordinators can discover scoped extension descriptors with `agentctl list-tools`.
 - See the relays near you at the top of the network tray and in Add server: each relay found on your tailnet or local network, how it admits people, and a checklist that walks you through joining it. A new relay marks the menu bar icon and posts one notification, which you can turn off on the Network tab.
@@ -35,7 +42,12 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- Managed MCP network submissions retain the precision and spelling of numbers in payloads. An earlier submission ID may conflict if the stored intent used a rounded or differently formatted number; inspect its existing receipt before taking further action.
+
+- Workspace search moves focus to the first result when you press Down, so you can open it with Return.
+- Remote thread reads and comments report unconfirmed or unsuccessful delivery instead of an empty success.
 - `agentctl` preserves large JSON numbers when displaying API responses.
+- Stopped worker credentials can no longer send, interrupt, stop, answer or reconcile replies on behalf of child workers.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
 - Managed MCP question waits now stop slow service requests at the requested timeout.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.

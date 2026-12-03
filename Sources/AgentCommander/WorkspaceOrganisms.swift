@@ -26,14 +26,14 @@ struct DataTable<Row: Identifiable, Cell: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if carded { table.themePanel() } else { table }
+        if carded { table.themeRegion() } else { table }
     }
 
     private var table: some View {
         VStack(spacing: 0) {
             WeightedRow(weights: weights) {
                 ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                    Text(header).themeType(theme.type.label).foregroundStyle(.theme(\.color.secondary))
+                    Text(theme.style.labelCase.text(header)).themeType(theme.type.label).foregroundStyle(.theme(\.page.headerInk))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

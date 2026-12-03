@@ -17,8 +17,15 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
 @MainActor @Suite struct ShellRenderTests {
     static let size = CGSize(width: 1440, height: 900)
 
+    /// The Console and Black glass names are the ones the stored captures have. Any other theme
+    /// is named by its ID, so its picture never replaces a Console capture.
     static func fileName(_ page: String, _ theme: Theme) -> String {
-        "\(page)-\(theme.id == .blackGlass ? "black-glass" : "console").png"
+        let suffix = switch theme.id {
+        case .blackGlass: "black-glass"
+        case .console: "console"
+        default: theme.id.rawValue
+        }
+        return "\(page)-\(suffix).png"
     }
 
     /// Draws a view at one pixel per point and writes it as a PNG.

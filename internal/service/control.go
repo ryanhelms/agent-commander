@@ -100,6 +100,17 @@ func canFollowUp(r *Run, w *Worker) bool {
 		(turnActive(w.State) || w.State == "idle" || w.State == "completed")
 }
 
+// workerActorMayControl checks the current worker state after authentication.
+// The local owner retains its existing control and recovery behavior.
+func (s *service) workerActorMayControl(run *Run, actor string) bool {
+	if actor == "" {
+		return true
+	}
+	actorRun, worker := s.worker(actor)
+	return actorRun == run && worker != nil && run.Status != "stopping" && run.Status != "stopped" &&
+		worker.State != "stopping" && worker.State != "stopped"
+}
+
 func (s *service) controlTarget(req *http.Request, actor string) (*Run, *Worker, error) {
 	r, w := s.worker(req.PathValue("worker"))
 	if w == nil {
@@ -107,7 +118,7 @@ func (s *service) controlTarget(req *http.Request, actor string) (*Run, *Worker,
 	}
 	localCoordinator := actor == "" && localSessionOwner(req) && w.Role == "coordinator" &&
 		w.ID == r.CoordinatorID && w.Control != nil
-	if !localCoordinator && (w.Role != "worker" || (actor != "" && actor != w.ParentID && actor != r.CoordinatorID)) {
+	if !localCoordinator && (w.Role != "worker" || (actor != "" && actor != w.ParentID && actor != r.CoordinatorID) || !s.workerActorMayControl(r, actor)) {
 		return nil, nil, denied()
 	}
 	return r, w, nil

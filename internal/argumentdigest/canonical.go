@@ -35,8 +35,10 @@ type node struct {
 	object []member
 }
 type parser struct {
-	raw         []byte
-	pos, values int
+	raw            []byte
+	pos, values    int
+	validationOnly bool
+	minimumBytes   int
 }
 
 // CanonicalV1 parses one JSON object and returns its v1 bytes. Numeric source
@@ -76,6 +78,51 @@ func CanonicalV1(raw []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// ValidateNetworkObject rejects duplicate decoded names and invalid Unicode
+// without producing canonical bytes. Exact decoded duplicate names are rejected, while distinct names with
+// different case remain valid. The input may contain arbitrarily much whitespace
+// or escaping: only
+// a lower bound on its eventual re-encoded size is limited to 1 MiB, matching
+// the network device's request-body ceiling. The device still checks the actual
+// encoded body; this function does not authorize or authenticate a request.
+// Raw input work is linear in its size; transport and SDK parsing happen first.
+// It is not a substitute for a MAC or an effective-value schema binder.
+func ValidateNetworkObject(raw []byte) error {
+	if len(raw) == 0 || !utf8.Valid(raw) {
+		return ErrInvalid
+	}
+	p := parser{raw: raw, validationOnly: true}
+	p.space()
+	if p.pos == len(raw) || raw[p.pos] != '{' {
+		return ErrInvalid
+	}
+	if _, err := p.parse(1); err != nil {
+		return ErrInvalid
+	}
+	p.space()
+	if p.pos != len(raw) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+const networkBodyLimit = 1 << 20
+const networkJSONMaxDepth = 10000 // encoding/json's nesting limit
+
+// A decoded string needs at least its UTF-8 bytes plus quotes on re-encoding.
+// Containers, keys and scalars likewise consume at least these bytes; omitted
+// commas and escaping only make the final encoding larger.
+func (p *parser) addMinimum(n int) bool {
+	if !p.validationOnly {
+		return true
+	}
+	if n > networkBodyLimit-p.minimumBytes {
+		return false
+	}
+	p.minimumBytes += n
+	return true
+}
+
 func (p *parser) space() {
 	for p.pos < len(p.raw) {
 		switch p.raw[p.pos] {
@@ -90,7 +137,7 @@ func (p *parser) space() {
 func (p *parser) parse(depth int) (node, error) {
 	p.space()
 	p.values++
-	if depth > MaxDepth || p.values > MaxValues || p.pos >= len(p.raw) {
+	if (!p.validationOnly && (depth > MaxDepth || p.values > MaxValues)) || (p.validationOnly && depth > networkJSONMaxDepth+1) || p.pos >= len(p.raw) {
 		return node{}, ErrInvalid
 	}
 	switch p.raw[p.pos] {
@@ -100,6 +147,9 @@ func (p *parser) parse(depth int) (node, error) {
 		return p.array(depth)
 	case '"':
 		s, err := p.string()
+		if err == nil && !p.addMinimum(len(s)+2) {
+			err = ErrInvalid
+		}
 		return node{kind: 's', value: s}, err
 	case 't':
 		return p.literal("true")
@@ -113,7 +163,7 @@ func (p *parser) parse(depth int) (node, error) {
 }
 
 func (p *parser) literal(s string) (node, error) {
-	if !bytes.HasPrefix(p.raw[p.pos:], []byte(s)) {
+	if !bytes.HasPrefix(p.raw[p.pos:], []byte(s)) || !p.addMinimum(len(s)) {
 		return node{}, ErrInvalid
 	}
 	p.pos += len(s)
@@ -121,6 +171,12 @@ func (p *parser) literal(s string) (node, error) {
 }
 
 func (p *parser) object(depth int) (node, error) {
+	if p.validationOnly && depth > networkJSONMaxDepth {
+		return node{}, ErrInvalid
+	}
+	if !p.addMinimum(2) {
+		return node{}, ErrInvalid
+	}
 	p.pos++
 	p.space()
 	out := node{kind: 'o'}
@@ -137,7 +193,13 @@ func (p *parser) object(depth int) (node, error) {
 		if err != nil {
 			return node{}, err
 		}
-		folded := foldName(key)
+		if !p.addMinimum(len(key) + 3) {
+			return node{}, ErrInvalid
+		}
+		folded := key
+		if !p.validationOnly {
+			folded = foldName(key)
+		}
 		if _, exists := seen[folded]; exists {
 			return node{}, ErrInvalid
 		}
@@ -150,7 +212,9 @@ func (p *parser) object(depth int) (node, error) {
 		if err != nil {
 			return node{}, err
 		}
-		out.object = append(out.object, member{key: key, value: value})
+		if !p.validationOnly {
+			out.object = append(out.object, member{key: key, value: value})
+		}
 		p.space()
 		if p.take('}') {
 			break
@@ -184,6 +248,12 @@ func foldName(name string) string {
 }
 
 func (p *parser) array(depth int) (node, error) {
+	if p.validationOnly && depth > networkJSONMaxDepth {
+		return node{}, ErrInvalid
+	}
+	if !p.addMinimum(2) {
+		return node{}, ErrInvalid
+	}
 	p.pos++
 	p.space()
 	out := node{kind: 'a'}
@@ -195,7 +265,9 @@ func (p *parser) array(depth int) (node, error) {
 		if err != nil {
 			return node{}, err
 		}
-		out.array = append(out.array, value)
+		if !p.validationOnly {
+			out.array = append(out.array, value)
+		}
 		p.space()
 		if p.take(']') {
 			break
@@ -219,6 +291,9 @@ func (p *parser) string() (string, error) {
 	p.pos++
 	var out []byte
 	for p.pos < len(p.raw) {
+		if p.validationOnly && len(out) > networkBodyLimit-p.minimumBytes {
+			return "", ErrInvalid
+		}
 		c := p.raw[p.pos]
 		p.pos++
 		if c == '"' {
@@ -338,8 +413,12 @@ func (p *parser) number() (node, error) {
 			return node{}, ErrInvalid
 		}
 	}
-	if p.pos-start > MaxNumber {
+	length := p.pos - start
+	if (!p.validationOnly && length > MaxNumber) || !p.addMinimum(length) {
 		return node{}, ErrInvalid
+	}
+	if p.validationOnly {
+		return node{kind: 'n'}, nil
 	}
 	return node{kind: 'n', value: string(p.raw[start:p.pos])}, nil
 }

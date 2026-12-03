@@ -124,6 +124,21 @@ test:
 
 test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
+	@set -e; \
+	for spec in \
+		'./internal/agentsoperations/delegategen:TestDelegationBootstrapWithoutGeneratedOutput TestDelegationGeneratorRejectsUnsupportedBindings TestDelegationGeneratorUsesMappingAndIsDeterministic TestDelegationGeneratorAcceptsSupportedMetadata TestDelegationGeneratorJSONKeyAliases TestDelegationDescriptionMatchesContributionSchema' \
+		'./internal/agentsoperations:TestDelegateOptionsFollowDescriptor TestDelegateOptionsRejectAddedInputAndDescriptorField' \
+		'./internal/service:TestDelegationOperationMatchesManagedMCPSchema TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin' \
+		'./internal/mcpbridge:TestDelegateRegisteredToolForwardsAdvertisedOptions TestToolDescriptorsPreserveAdvertisedOutputSchemas' \
+		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestRegisteredDelegateOptionsDriveActualRequests TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects TestOperationInventoryComparison TestOperationInventoryComparisonProtectsDiscoveredOptions TestOperationInventoryComparisonRejectsMalformedJSON TestInventoryJSONSurrogateValidation'; do \
+		package="$${spec%%:*}"; expected="$${spec#*:}"; \
+		pattern="$$(printf '%s\n' $$expected | paste -sd '|' -)"; \
+		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^($$pattern)$$" "$$package")"; \
+		for name in $$expected; do \
+			printf '%s\n' "$$names" | grep -F -x -q "$$name" || { echo "missing contract test $$name in $$package" >&2; exit 1; }; \
+		done; \
+		GOWORK="$(SDK_GOWORK)" go test -count=1 -run "^($$pattern)$$" "$$package"; \
+	done
 
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py

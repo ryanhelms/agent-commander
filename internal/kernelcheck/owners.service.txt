@@ -48,6 +48,7 @@
 # that are not linked into agentctl or the app.
 
 # --- Go: contract ---
+plugin-api/delegategen/*.go                 agents      # standalone Agents adapter generator
 plugin-api/gen/*.go                         root        # build tool: writes the tool catalog from mcpbridge (item 0.1)
 plugin-api/*.go                             kernel      # the contract ("Contract and SDKs")
 
@@ -66,6 +67,7 @@ internal/plugins/pluginfixture/*.go         exempt      # test fixture
 internal/plugins/releasefixture/*.go        exempt      # test fixture
 internal/plugins/system_extensions.go       root        # compiled-in manifest validation and consent policies
 internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
+internal/plugins/operations.go              operations  # the operations.entries reader
 internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
 internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
 internal/plugins/*.go                       kernel      # the plugin host
@@ -85,6 +87,8 @@ internal/agents/*.go                        agents      # shared managed status 
 internal/worktrees/*.go                     agents      # run worktrees and integration
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
+internal/agentsoperations/delegategen/*.go  agents      # Agents delegation generator
+internal/agentsoperations/*.go              agents      # typed Agents operation adapters
 internal/mcpbridge/network*.go              network     # the network tools
 internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)
 internal/linear/*.go                        linear
@@ -120,6 +124,8 @@ internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
+internal/service/operation_points.go         operations  # shared operation contribution point
+internal/service/operation_bindings.go       operations  # trusted operation route bindings
 internal/service/ssh_link.go                hosts
 internal/service/hosts_plugin.go            hosts       # the Hosts plugin's route
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
@@ -160,6 +166,12 @@ cmd/agentctl/agents_commands.go             agents      # run, project, worker a
 cmd/agentctl/agents_result*.go              agents      # managed result command and tests
 cmd/agentctl/agents_commit*.go              agents      # managed coding commit command and tests
 cmd/agentctl/network_inbox*.go              network     # coordinator inbox command and tests
+cmd/agentctl/agents_frontend_tools*.go      agents      # managed follow-up tool discovery
+cmd/agentctl/agents_frontend_call*.go       agents      # managed frontend invocation
+internal/frontendtools/*.go                 agents      # frontend call lifecycle
+cmd/agentctl/network_online*.go             network     # managed presence command and tests
+cmd/agentctl/network_receipt*.go            network     # coordinator receipt command and tests
+cmd/agentctl/network_board_list*.go         network     # managed board listing and tests
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait

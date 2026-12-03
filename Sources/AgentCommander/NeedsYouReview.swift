@@ -10,7 +10,7 @@ import SwiftUI
 //   NeedsYouReviewContext   what the page needs to draw a review (values and intents)
 //   NeedsYouFactList        labelled lines of identity or scope
 //   NeedsYouCopyLink        copies the request's link and says so
-//   NeedsYouReviewBar       back or title, the mode, the link and close
+//   NeedsYouReviewBar       back or title, the mode, the link and close, on the page's band fill
 //   NeedsYouReviewAnswer    a worker's answer: one button per choice, or a field and Send reply
 //   (NeedsYouToolCallCard   the exact write tool call an approval is about: NeedsYouToolCall.swift)
 //   NeedsYouRowFocus        the rows' keyboard focus (a scope of the window's) and VoiceOver focus, by request
@@ -118,7 +118,9 @@ struct NeedsYouCopyLink: View {
     }
 }
 
-/// The review's first row: the way back, how it is shown, the link and close.
+/// The review's first row: the way back, how it is shown, the link and close. It is a band of the
+/// review's region, on the page's band fill (`page.footFill`): a theme whose regions are open
+/// draws no band.
 struct NeedsYouReviewBar: View {
     @Environment(\.theme) private var theme
     /// How the review is shown now, and the mode chosen for this request.
@@ -174,7 +176,7 @@ struct NeedsYouReviewBar: View {
         }
         .padding(.horizontal, theme.space.sectionInset)
         .frame(minHeight: theme.space.tabHeight + Space.s)
-        .background(theme.surface.footerFill.color)
+        .background(theme.page.footFill.color)
     }
 }
 
@@ -391,7 +393,8 @@ struct NeedsYouOpenRow: View {
             HStack(alignment: .center, spacing: 0) {
                 NeedsYouOriginCell(origin: item.origin)
                     .frame(width: NeedsYouLayout.originWidth, alignment: .leading)
-                ThemeRule(vertical: true)
+                // Who asks and what they ask are two facts in a line: the page's region rule.
+                ThemeRegionRule(vertical: true)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: Space.s) {
                         Text(item.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
@@ -499,7 +502,8 @@ struct NeedsYouReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             NeedsYouReviewBar(shown: shown, mode: mode, offersAside: offersAside, link: item == nil ? nil : link, act: act)
-            ThemeRule()
+            // The rules under the bar and over the decision are the region's: an open region parts them with space.
+            ThemeRegionRule()
             ScrollView(.vertical) {
                 Group {
                     if let item { request(item) } else { unlisted }
@@ -509,12 +513,12 @@ struct NeedsYouReview: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             if let item, subject.phase.isOpen {
-                ThemeRule()
+                ThemeRegionRule()
                 decision(item)
                     .padding(.horizontal, inset)
                     .padding(.vertical, Space.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.surface.footerFill.color)
+                    .background(theme.page.footFill.color)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -538,7 +542,7 @@ struct NeedsYouReview: View {
                     evidence
                 }
                 .frame(minWidth: NeedsYouReviewLayout.reviewMinimum, maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
-                ThemeRule(vertical: true)
+                ThemeRegionRule(vertical: true)
                 VStack(alignment: .leading, spacing: theme.space.sectionGap) { facts }
                     .frame(width: 280, alignment: .leading)
             }

@@ -59,6 +59,22 @@ import Testing
         #expect(console.trayButtonType(large: true, primary: true) == Font.system(size: 12, weight: .semibold, design: .monospaced))
     }
 
+    @Test func aQuietTrayUsesOnlyQuietTypography() {
+        let tray = MultiplayerPanel.trayTheme(.console, choice: .quiet)
+        #expect(tray.type == Theme.quiet.type)
+        #expect(tray.pageType == Theme.quiet.pageType)
+
+        func otherTokens(_ theme: Theme) -> [String: String] {
+            ThemeTests.tokens(of: theme).filter {
+                !$0.key.hasPrefix("type.") && !$0.key.hasPrefix("pageType.")
+            }
+        }
+        #expect(otherTokens(tray) == otherTokens(.console))
+        #expect(MultiplayerPanel.trayTheme(.console, choice: .console) == .console)
+        #expect(MultiplayerPanel.trayTheme(.console, choice: .blackGlass) == .console)
+        #expect(MultiplayerPanel.trayTheme(.blackGlass, choice: .console) == .blackGlass)
+    }
+
     @Test func aTypeTokenIsTheRoleOfTheThemeItIsDrawnIn() {
         #expect(ThemeRole.sub.font(in: .console) == Theme.console.type.sub.font)
         #expect(ThemeRole.sub.font(in: .blackGlass) == Theme.blackGlass.type.sub.font)

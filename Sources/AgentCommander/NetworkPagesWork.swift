@@ -627,7 +627,7 @@ struct NetworkAuditTable: View {
                 ShellCellFigure(text: MultiplayerActivityRow.time(entry.started ?? entry.ended, now: now)).shellCell(Self.when)
                 HStack(spacing: Space.xs + 2) {
                     ThemeAvatar(image: nil, name: entry.peer.isEmpty ? "?" : entry.peer, size: 18)
-                    ShellCellFigure(text: entry.peer.isEmpty ? "someone" : entry.peer.multiplayerDisplay)
+                    ShellCellName(text: entry.peer.isEmpty ? "someone" : entry.peer.multiplayerDisplay, keepsFigureDigits: true)
                 }
                 .shellCell(Self.who)
                 Text(MultiplayerCapability.title(entry.action)).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))

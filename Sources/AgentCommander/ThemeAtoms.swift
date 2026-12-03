@@ -7,6 +7,8 @@ import SwiftUI
 //
 //   ThemeRule         one hairline, horizontal or vertical
 //   themePanel        raised region: fill, edge, radius and shadow from the theme
+//   themeRegion       a table, board, row panel or form region: the panel, or open where the theme outlines none
+//   ThemeRegionRule   the rule between a region's heading, body and foot, where the theme draws one
 //   themeField        sunken input box
 //   ThemeHeading      small heading over a group (a kicker in black glass, a mono heading in console)
 //   ThemeStatus       state: a dot or a lamp, plus its word
@@ -32,6 +34,8 @@ struct ThemePanel: ViewModifier {
     @Environment(\.theme) private var theme
     var radius: CGFloat = .infinity
     var edge: Color? = nil
+    /// The outline's role where `edge` gives no colour.
+    var edgeRole: KeyPath<Theme, ThemeColor> & Sendable = \.surface.panelEdge
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: min(radius, theme.radius.tile), style: .continuous)
@@ -43,10 +47,56 @@ struct ThemePanel: ViewModifier {
                 if let edge {
                     shape.strokeBorder(edge, lineWidth: theme.line.hairline)
                 } else {
-                    shape.strokeBorder(.theme(\.surface.panelEdge), lineWidth: theme.line.hairline)
+                    shape.strokeBorder(.theme(edgeRole), lineWidth: theme.line.hairline)
                 }
             }
             .shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
+    }
+}
+
+/// A region of a page that is scanned or filled in: a table, the board, a panel of rows, a list
+/// and its detail. It is the raised panel where the theme outlines its regions
+/// (`page.regionEdge`). Where the edge is clear the region is open: its content sits on the
+/// content surface with no fill, outline or shadow, and Increase Contrast adds none.
+struct ThemeRegion: ViewModifier {
+    @Environment(\.theme) private var theme
+    var radius: CGFloat = .infinity
+
+    func body(content: Content) -> some View {
+        if theme.page.regionEdge.opacity == 0 {
+            content.environment(\.isInPageRegion, true)
+        } else {
+            content.environment(\.isInPageRegion, true).modifier(ThemePanel(radius: radius, edgeRole: \.page.regionEdge))
+        }
+    }
+}
+
+/// The rule that parts a region's heading or foot from its body, or two facts in a line. A theme
+/// whose regions are open (`page.regionRule` 0) draws nothing and leaves the space.
+struct ThemeRegionRule: View {
+    @Environment(\.theme) private var theme
+    var vertical = false
+
+    var body: some View {
+        if theme.page.regionRule > 0 {
+            Rectangle()
+                .fill(.theme(\.color.hair))
+                .frame(width: vertical ? theme.page.regionRule : nil, height: vertical ? nil : theme.page.regionRule)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct InPageRegionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The view is inside a page's region (`themeRegion`). A band of the tray's vocabulary
+    /// drawn there takes the page's region rule under it; in the tray it keeps its hairline.
+    var isInPageRegion: Bool {
+        get { self[InPageRegionKey.self] }
+        set { self[InPageRegionKey.self] = newValue }
     }
 }
 
@@ -76,6 +126,9 @@ extension View {
         modifier(ThemePanel(radius: radius, edge: edge))
     }
 
+    /// A table, a board, a panel of rows, or a list and its detail on a page.
+    func themeRegion(radius: CGFloat = .infinity) -> some View { modifier(ThemeRegion(radius: radius)) }
+
     func themeField(focused: Bool = false) -> some View { modifier(ThemeField(focused: focused)) }
 
     /// The theme's switch form for a Toggle.
@@ -92,9 +145,10 @@ struct ThemeHeading: View {
     }
 }
 
-/// A state: its mark and its word. Colour never carries the state alone: black glass pairs the
-/// dot with the word (and a symbol under Differentiate Without Colour), console gives each tone
-/// its own lamp shape.
+/// A state: its mark and its word. Colour never carries the state alone: black glass and quiet
+/// pair the dot with the word (and a symbol under Differentiate Without Colour), console gives
+/// each tone its own lamp shape. The dot's size and the word's type are the theme's: quiet sets
+/// a 7 pt dot beside the word in body type.
 struct ThemeStatus: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
@@ -111,7 +165,7 @@ struct ThemeStatus: View {
                 if differentiate && symbol != "circle.fill" {
                     Image(systemName: symbol).font(.system(size: theme.type.state.size - 1, weight: .semibold))
                 } else {
-                    Circle().frame(width: 6, height: 6)
+                    Circle().frame(width: theme.space.statusDot, height: theme.space.statusDot)
                 }
             }
             Text(text).lineLimit(1)

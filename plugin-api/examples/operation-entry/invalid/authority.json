@@ -1,0 +1,11 @@
+{
+  "id": "acme.example.delegate",
+  "version": 1,
+  "description": "Delegate an assignment.",
+  "input_schema": {"type": "object"},
+  "result_schema": {"type": "object"},
+  "error_schema": {"type": "object"},
+  "authority": {"action": "agent.delegate", "allow": true},
+  "retry": "idempotency_key",
+  "progress": "operation"
+}

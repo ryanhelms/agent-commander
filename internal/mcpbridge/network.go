@@ -50,8 +50,14 @@ func registerNetworkTools(s *mcp.Server, run, actor, token, path string) error {
 	register(s, "commander_network_discover", "List granted peer resources and actions, with descriptions and JSON Schema payloads in actionContracts. Select the action from the chosen resource's actions list.", func(ctx context.Context, in struct{}) (json.RawMessage, error) {
 		return c.Coordinator(ctx, "discover", run, actor, in)
 	})
-	register(s, "commander_network_submit", "Send one authorized operation to one or more shared resources. Reuse the same ID to reconcile an uncertain reply.", func(ctx context.Context, in networkSubmit) (json.RawMessage, error) {
-		return c.Coordinator(ctx, "submit", run, actor, in)
+	mcp.AddTool(s, &mcp.Tool{Name: "commander_network_submit", Description: "Send one authorized operation to one or more shared resources. Reuse the same ID to reconcile an uncertain reply."}, func(ctx context.Context, req *mcp.CallToolRequest, _ networkSubmit) (*mcp.CallToolResult, any, error) {
+		// The SDK validates the typed schema before this callback, but its
+		// map decoder rounds dynamic numbers. Bind from the original request.
+		in, err := decodeNetworkSubmit(req.Params.Arguments)
+		if err != nil {
+			return nil, nil, err
+		}
+		return textResult(c.Coordinator(ctx, "submit", run, actor, in))
 	})
 	register(s, "commander_network_receipt", "Read per-recipient outcomes and results for an operation previously submitted by this coordinator.", func(ctx context.Context, in networkReceipt) (json.RawMessage, error) {
 		return c.Coordinator(ctx, "receipt", run, actor, in)

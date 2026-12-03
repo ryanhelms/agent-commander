@@ -69,6 +69,50 @@ let teamsRenderDirectory = ProcessInfo.processInfo.environment["TEAMS_RENDER_DIR
         #expect(Self.scenarios.allSatisfy { $0.0.teamsPlace.map(TeamsPlace.hasPage) == true })
     }
 
+    @Test func quietWorkspaceFactsKeepExactCopyAndWrap() async throws {
+        let facts = TeamsFacts(repository: "RyanHelms/relay", base: "Release/RC-1", landing: "merge queue",
+                               group: "Relay crew", owner: "you")
+        let sentence = try #require(facts.sentence(in: .quiet))
+        #expect(String(sentence.characters) == "RyanHelms/relay on Release/RC-1, lands by merge queue. Group Relay crew, owned by you.")
+        let identifiers = sentence.runs.filter { $0.swiftUI.font != nil }.map { String(sentence[$0.range].characters) }
+        #expect(identifiers == ["RyanHelms/relay", "Release/RC-1"])
+        #expect(facts.sentence(in: .console) == nil && facts.sentence(in: .blackGlass) == nil)
+        let incomplete = TeamsFacts(repository: "RyanHelms/relay", base: "", landing: "merge queue",
+                                    group: "Relay crew", owner: "you")
+        #expect(incomplete.sentence(in: .quiet) == nil)
+
+        func measure(in viewportWidth: CGFloat) async -> CGSize {
+            var measured = CGSize.zero
+            let root = ScrollView(.horizontal) {
+                facts.onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
+            }
+            .environment(\.theme, .quiet)
+            let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: viewportWidth, height: 200),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: root)
+            window.contentView = host
+            for _ in 0..<4 {
+                host.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            window.contentView = nil
+            return measured
+        }
+        _ = NSApplication.shared
+        let compact = await measure(in: 280)
+        let wide = await measure(in: 900)
+        #expect(compact.width <= 280 && compact.height > wide.height)
+    }
+
+    @Test(.enabled(if: teamsRenderDirectory != nil)) func drawsQuietWorkspaceFacts() async throws {
+        let folder = URL(fileURLWithPath: try #require(teamsRenderDirectory), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        try await ShellRenderTests.write(Self.shell(.teamsWorkspace), "teams-facts-wide", theme: .quiet, to: folder)
+        try await ShellRenderTests.write(Self.shell(.teamsWorkspace), "teams-facts-compact", theme: .quiet, to: folder,
+                                         size: CGSize(width: 800, height: 600))
+    }
+
     @Test(.enabled(if: teamsRenderDirectory != nil)) func drawsTheTeamsPages() async throws {
         let folder = URL(fileURLWithPath: try #require(teamsRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

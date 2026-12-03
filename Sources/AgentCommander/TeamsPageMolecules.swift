@@ -7,8 +7,8 @@ import SwiftUI
 // the forms) are used as they are.
 //
 //   TeamsLayout           widths of the board and the forms (foundation)
-//   TeamsBandTabs         a workspace's bands as joined cells with their counts (molecule)
-//   TeamsFacts            labelled values on one line (molecule)
+//   TeamsBandTabs         a workspace's bands as a ShellTabBar with their counts (molecule)
+//   TeamsFacts            labelled values or prose with inline data (molecule)
 //   TeamsHolderBadge      who holds a claimed card (atom)
 //   TeamsBoardCardView    one card of the board (molecule)
 //   TeamsBoardColumns     open, claimed and done, divided by hairlines (organism)
@@ -28,7 +28,7 @@ enum TeamsLayout {
 
 // MARK: - Molecules
 
-/// A workspace's bands as joined cells. One band shows at a time; each cell carries its count.
+/// A workspace's bands as the page's tabs (`ShellTabBar`). One band shows at a time; each carries its count.
 struct TeamsBandTabs: View {
     struct Cell: Identifiable {
         let band: TeamsBand
@@ -38,67 +38,75 @@ struct TeamsBandTabs: View {
         var id: String { band.id }
     }
 
-    @Environment(\.theme) private var theme
     let cells: [Cell]
     let selection: TeamsBand
     let choose: (TeamsBand) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radius.control, style: .continuous)
-        HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                let isOn = cell.band == selection
-                if index > 0 { ThemeRule(vertical: true) }
-                Button { choose(cell.band) } label: {
-                    HStack(spacing: Space.s) {
-                        Text(cell.band.title).themeType(theme.type.heading).textCase(nil)
-                            .foregroundStyle(.theme(isOn ? \.color.foreground : \.color.secondary))
-                        Text("\(cell.count)").themeType(theme.type.heading).monospacedDigit()
-                            .foregroundStyle(.theme(cell.count > 0 && cell.tone != .neutral ? cell.tone.role : \.color.foreground))
-                            .contentTransition(.numericText())
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, theme.space.sectionInset)
-                    .frame(minHeight: theme.space.tabHeight)
-                    .background(isOn ? theme.color.panel.color : Color.clear)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(.theme(\.color.focus)).frame(height: isOn ? theme.line.selectedMarker : 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(cell.band.title), \(cell.count)")
-                .accessibilityValue(isOn ? "Selected" : "")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                .accessibilityIdentifier("teams-band-\(cell.band.id)")
-            }
-            Spacer(minLength: 0)
+        ShellTabBar(tabs: cells.map { ShellTab(id: $0.band.id, title: $0.band.title, count: $0.count, tone: $0.tone) },
+                    selection: selection.id, label: "Bands", identifierPrefix: "teams-band") { id in
+            if let band = TeamsBand(rawValue: id) { choose(band) }
         }
-        .background(theme.color.well.color)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
-        .animation(theme.motion.animation(theme.motion.fast), value: selection)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bands")
     }
 }
 
-/// Labelled values on one line: a workspace's repository, base, integration and group.
+/// A workspace's repository, base, integration, group and owner.
 struct TeamsFacts: View {
     @Environment(\.theme) private var theme
-    let facts: [(label: String, value: String)]
+    let repository: String
+    let base: String
+    let landing: String
+    let group: String
+    let owner: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.l) {
+        if let sentence = sentence(in: theme) {
+            Text(sentence)
+                .themeType(theme.type.body)
+                .foregroundStyle(.theme(\.color.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+                // The table beside this header can require a wider horizontal scroll area.
+                .containerRelativeFrame(.horizontal, alignment: .leading)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("teams-workspace-facts")
+        } else {
+            labelledFacts
+        }
+    }
+
+    /// Older workspaces can lack fields. Their labelled values remain readable without filling
+    /// in information the relay did not send.
+    func sentence(in theme: Theme) -> AttributedString? {
+        guard theme.style.factsForm == .sentence,
+              ![repository, base, landing, group, owner].contains(where: \.isEmpty) else { return nil }
+        func data(_ value: String) -> AttributedString {
+            var text = AttributedString(value)
+            text.swiftUI.font = theme.type.data.font
+            text.swiftUI.foregroundColor = theme.color.foreground.color
+            return text
+        }
+
+        var text = data(repository)
+        text.append(AttributedString(" on "))
+        text.append(data(base))
+        text.append(AttributedString(", lands by \(landing). Group \(group), owned by \(owner)."))
+        return text
+    }
+
+    private var labelledFacts: some View {
+        let facts = [("repository", repository), ("base", base), ("lands by", landing), ("group", group), ("owner", owner)]
+        return HStack(alignment: .firstTextBaseline, spacing: Space.l) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+                let (label, value) = fact
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs + 2) {
-                    Text(fact.label).themeType(theme.type.label).textCase(nil).foregroundStyle(.theme(\.color.secondary))
-                    Text(fact.value).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
+                    Text(theme.style.labelCase.text(label)).themeType(theme.type.label).textCase(nil)
+                        .foregroundStyle(.theme(\.color.secondary))
+                    Text(value).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel("\(fact.label): \(fact.value)")
+                .accessibilityLabel("\(label): \(value)")
             }
             Spacer(minLength: 0)
         }
@@ -116,7 +124,8 @@ struct TeamsHolderBadge: View {
     }
 }
 
-/// One card of the board: square, no shadow. Its text opens the card; its one verb moves it on.
+/// One card of the board, with the page's card corner and fills and no shadow. Its leading 2 pt
+/// rule is its state, or `focus` while it is open. Its text opens the card; its one verb moves it on.
 struct TeamsBoardCardView: View {
     @Environment(\.theme) private var theme
     let item: TeamsBoardCard
@@ -128,7 +137,7 @@ struct TeamsBoardCardView: View {
 
     var body: some View {
         let card = item.card, state = card.known
-        let shape = RoundedRectangle(cornerRadius: theme.radius.tile, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: theme.page.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: Space.s) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: Space.xs + 2) {
@@ -172,7 +181,7 @@ struct TeamsBoardCardView: View {
         .padding(.leading, Space.m)
         .padding(.trailing, Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? theme.color.selection.color : theme.color.well.color, in: shape)
+        .background(isSelected ? theme.page.cardSelectedFill.style : AnyShapeStyle(theme.page.cardFill.color), in: shape)
         .overlay(alignment: .leading) {
             Rectangle().fill(.theme(isSelected ? \.color.focus : state == .open ? \.color.border : state.tone.role))
                 .frame(width: theme.line.selectedMarker)
@@ -253,7 +262,7 @@ struct TeamsBoardColumns: View {
             }
         }
         .frame(minHeight: TeamsLayout.boardHeight, alignment: .top)
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: columns.map { $0.cards.map(\.id) })
         .accessibilityIdentifier("teams-board")
     }
@@ -365,7 +374,7 @@ struct TeamsRowPanel<Item: Identifiable, Row: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .themePanel()
+        .themeRegion()
     }
 }
 

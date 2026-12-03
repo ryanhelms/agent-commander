@@ -28,6 +28,10 @@ struct ThemeThumbnail: View {
                 }
             }
             .padding(6)
+            .frame(maxHeight: .infinity)
+            // The content surface, where the theme lifts it off the window.
+            .background(theme.material.opaqueCanvasFill.color,
+                        in: UnevenRoundedRectangle(topLeadingRadius: min(5, theme.shell.canvasRadius / 2), style: .continuous))
         }
         .frame(width: 150, height: 90)
         .background(theme.color.window.color)
@@ -52,8 +56,10 @@ struct ThemeThumbnail: View {
                             in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(3)
         case .opaque:
-            rows.background(theme.color.well.color)
-                .overlay(alignment: .trailing) { Rectangle().fill(theme.color.hair.color).frame(width: 1) }
+            rows.background(theme.shell.navigationFill.color)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(theme.color.hair.color).frame(width: theme.shell.navigationRule)
+                }
         }
     }
 

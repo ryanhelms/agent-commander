@@ -14,7 +14,8 @@ struct AppearanceSystemPlugin: CommanderSystemPlugin {
 
     var themes: [ThemeContribution] {
         [ThemeContribution(theme: .blackGlass, detail: "Glass navigation, rounded cards and soft depth."),
-         ThemeContribution(theme: .console, detail: "Hairline grids, square corners and monospaced data.")]
+         ThemeContribution(theme: .console, detail: "Hairline grids, square corners and monospaced data."),
+         ThemeContribution(theme: .quiet, detail: "A lifted reading surface, soft corners and sentence-case type.")]
     }
 
     /// The mode rail comes first: it is the layout until the person chooses another.

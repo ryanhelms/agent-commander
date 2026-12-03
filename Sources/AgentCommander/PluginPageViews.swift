@@ -1044,7 +1044,9 @@ struct DeclarativePage: View {
         let node = entry?.node
         let data = node?.resolved(context.sources)
         let title = data?.title ?? node?.title ?? context.tree?.title ?? context.title
+        // A kicker the plugin wrote is its own wording. Without one the crumb is the places above.
         PageHeader(kicker: node?.kicker?.isEmpty == false ? node?.kicker ?? "" : kicker,
+                   crumbs: node?.kicker?.isEmpty == false ? nil : crumbs,
                    title: title.isEmpty ? context.pluginName : title,
                    subtitle: data?.detail ?? node?.subtitle) {
             if let entry {

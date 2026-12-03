@@ -32,11 +32,11 @@ struct ShellArrangedNavigation: View {
             HStack(spacing: 0) {
                 if arrangement.rail == .leading {
                     rail
-                    if showsList { ThemeRule(vertical: true) }
+                    if showsList, theme.shell.navigationRule > 0 { ThemeRule(vertical: true) }
                 }
                 if showsList { list }
                 if arrangement.rail == .trailing {
-                    if showsList { ThemeRule(vertical: true) }
+                    if showsList, theme.shell.navigationRule > 0 { ThemeRule(vertical: true) }
                     rail
                 }
             }
