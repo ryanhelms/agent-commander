@@ -1,10 +1,12 @@
-# Isolated worker integration: proposed path
+# Isolated worker integration
 
 Status: **not integrated**. The gateway and standalone Git tests use disposable
 fixtures. They do not establish production worker isolation or authorization.
 The current service has no authoritative run attachment scope or authenticated
-initiating principal. Do not add an isolation switch to the current path until
-the end-to-end conditions below are met.
+initiating principal. The selected macOS direction uses a signed broker and
+independently isolated workers; the Docker adapter in this branch remains a
+fixture, not the selected production trust boundary. Do not add an isolation
+switch to the current path until the end-to-end conditions below are met.
 
 The smallest first deployment can limit an isolated coding assignment to one
 explicitly selected project attachment and one supported model provider. It
@@ -40,7 +42,7 @@ and the remaining operation bindings are still required.
    filesystem identity, and recheck these facts at preparation and dispatch.
    Never use a URL, alias, path or repository metadata as a grant. The current
    catalog and evaluator do not authenticate callers or validate a checkout.
-3. **`internal/privatestore`, `internal/service/system_plugins.go` (#484):**
+3. **`multiplayer/hostkit/privatestore`, `internal/service/system_plugins.go` (#484):**
    Bind policy, attachment and lease state to the protected store with a
    complete authoritative checkout inventory, explicit enrollment and crash
    recovery. The owner-local store assumes a trusted same-user owner; workers
@@ -66,8 +68,9 @@ and the remaining operation bindings are still required.
    `stdio_worker_gateway.go`:** Keep the trusted tmux runner, its owner socket
    and `POST /v1/workers/{worker}/native-session` binding on the host. The
    runner creates a fresh per-worker gateway and launches only the adapter in
-   an independently isolated container. Send ACP over a separate stream; bridge
-   Commander MCP through the existing pinned stdio gateway and worker bearer.
+   a broker-controlled, independently verified guest. Send ACP over a separate
+   stream; bridge Commander MCP through the existing pinned stdio gateway and
+   worker bearer.
    Route all worker operations through current authorization, including result
    sharing; the existing forward enforces only today's route classes. Configure
    the guest working directory and Commander MCP executable explicitly.
@@ -85,13 +88,14 @@ and the remaining operation bindings are still required.
    provider credentials or bypassing egress controls. Supply a separate,
    minimal runtime home. Do not treat prompts or adapter tool settings as OS
    isolation. Prove real provider connectivity for the selected provider.
-8. **`internal/provider/stdio_worker_gateway_path_linux.go`, container
-   launcher:** Enforce and inspect the actual mount, PID/user and network
-   boundaries, no-new-privileges, dropped capabilities, read-only system root,
-   private temporary filesystem, and per-worker UID/container assumptions.
-   Pin the runtime image and executable identities. Protect against bind mount
-   retargeting and verify effective mount permissions, including nested mounts.
-   The current socket checks do not themselves create a container boundary.
+8. **`internal/provider/stdio_worker_gateway_path_linux.go`, guest launcher:**
+   Enforce and inspect the actual filesystem, process and network boundaries,
+   including the guest's effective identity, runtime image and executable
+   identities. Protect against mount retargeting and verify effective mount
+   permissions, including nested mounts. Where the guest uses Linux containers,
+   also verify no-new-privileges, dropped capabilities, a read-only system root
+   and private temporary storage. The current socket checks do not establish a
+   guest boundary.
 
 ## Commit, result and lifecycle
 
@@ -112,6 +116,11 @@ and the remaining operation bindings are still required.
    back. Quota decompression and execution, and pin
    accepted objects against pruning until integration or cleanup. Do not
    advance the coordinator checkout until the existing tested integration.
+   `ProduceStandalone` now implements the guest-side bundle production and a
+   bounded sink contract, but it is not called by a production launch. Its
+   caller must provide a verified guest, exclusive checkout and scratch,
+   transport framing, quotas and current authorization. A successful send is
+   not proof of host receipt or acceptance; any failed send can be partial.
 10. **`internal/provider/local.go`, `runner.go`, `internal/service/agents_plugin.go`,
     `provider_session.go`, `control.go`:** Make one lease own container,
     streams, gateway, scratch and checkout. Stop and revocation must fence

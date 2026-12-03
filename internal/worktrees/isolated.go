@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var objectIDPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -173,6 +174,9 @@ func rejectAlternatesAndGrafts(ctx context.Context, path string) error {
 
 func isolatedGit(ctx context.Context, cwd string, stdin *os.File, stdout *os.File, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+	// A descendant may retain an output pipe after Git exits or is canceled.
+	// Bound the drain; this does not terminate that descendant or its effects.
+	cmd.WaitDelay = 250 * time.Millisecond
 	for _, item := range os.Environ() {
 		if !strings.HasPrefix(item, "GIT_") && !strings.HasPrefix(item, "HOME=") && !strings.HasPrefix(item, "XDG_CONFIG_HOME=") {
 			cmd.Env = append(cmd.Env, item)
@@ -189,7 +193,8 @@ func isolatedGit(ctx context.Context, cwd string, stdin *os.File, stdout *os.Fil
 	} else {
 		cmd.Stdout = stdout
 	}
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	if err := errors.Join(runErr, bundleContextError(ctx)); err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(diagnostics.data)))
 	}
 	if output.truncated || diagnostics.truncated {
