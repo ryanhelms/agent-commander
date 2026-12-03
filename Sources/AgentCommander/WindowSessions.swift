@@ -19,6 +19,7 @@ final class WindowSessions {
 /// Values contributed to navigation for the current window.
 struct ShellNavigationState {
     var isOnline: Bool
+    var requestedPlace: String?
     private var inputs: [String: Any] = [:]
 
     init(isOnline: Bool = true) {

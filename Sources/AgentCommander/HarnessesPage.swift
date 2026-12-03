@@ -144,7 +144,7 @@ struct HarnessList: View {
         }
         .padding(10)
         .frame(minWidth: HarnessLayout.listMinimum, alignment: .leading)
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: harnesses.map(\.id))
     }
 }
@@ -189,6 +189,26 @@ struct HarnessDetail: View {
 
     static func expiry(_ date: Date) -> String { date.formatted(date: .abbreviated, time: .shortened) }
 
+    /// The feed's message is its lead sentence, then the service's or the command's reason. The
+    /// second sentence names the one action that retries what the lead says failed: this
+    /// inspector's button where it shows one, else the switch or the page's Refresh.
+    static func recovery(for failure: String, harness: Harness) -> SetupRecovery {
+        let parts = SetupRecovery.split(failure)
+        let lead = parts.lead.lowercased()
+        let canSignIn = harness.installed && harness.login.available && [.signedOut, .expired, .unknown].contains(harness.auth.state)
+        let next: String
+        if lead.contains("sign-in"), canSignIn {
+            next = "Choose Sign in to run it again."
+        } else if lead.contains("install"), !harness.installed, harness.install.available {
+            next = "Choose Install to run it again."
+        } else if lead.contains("setting") {
+            next = "Change the setting again to retry."
+        } else {
+            next = "Choose Refresh to check \(harness.name) again."
+        }
+        return SetupRecovery(problem: parts.lead, next: next, output: parts.rest)
+    }
+
     var body: some View {
         let state = harness.state
         NetworkInspector(title: harness.name, serverName: harness.kindLine,
@@ -196,19 +216,16 @@ struct HarnessDetail: View {
                          note: Self.note(for: harness)) {
             VStack(alignment: .leading, spacing: 0) {
                 if let failure {
-                    Text(failure).themeType(theme.type.sub).foregroundStyle(.theme(\.color.failure))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, theme.space.sectionInset).padding(.vertical, Space.s)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.color.failure.color.opacity(0.12))
-                        .accessibilityLabel(failure)
-                    ThemeRule()
+                    RecoveryNote(recovery: Self.recovery(for: failure, harness: harness))
+                        .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop)
+                        .accessibilityIdentifier("harness-recovery")
+                    ThemeRegionRule()
                 }
                 if !harness.runBlocker.isEmpty {
                     Callout(symbol: "exclamationmark.triangle", title: "Runs can’t start with \(harness.name)",
                             detail: harness.runBlocker, tone: .attention)
                         .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop)
-                    ThemeRule()
+                    ThemeRegionRule()
                 }
                 band("Install") {
                     line("State", harness.installed ? "Installed" : "Not installed")
@@ -378,7 +395,7 @@ struct HarnessesPage: View {
             if context.isUnavailable {
                 unavailable
             } else if context.isLoading {
-                ShellNote(text: "Reading the harnesses on this Mac…", lamp: .waiting).themePanel()
+                ShellNote(text: "Reading the harnesses on this Mac…", lamp: .waiting).themeRegion()
             } else {
                 NetworkSplit {
                     HarnessList(title: HarnessPlace.title(place), harnesses: listed, empty: HarnessPlace.emptyNote(place),
@@ -409,6 +426,6 @@ struct HarnessesPage: View {
                 .accessibilityIdentifier("harnesses-retry")
         }
         .frame(maxWidth: 540, alignment: .leading)
-        .themePanel()
+        .themeRegion()
     }
 }

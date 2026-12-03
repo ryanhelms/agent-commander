@@ -247,6 +247,25 @@ import Testing
         #expect(server.events == [request, request])
     }
 
+    @Test func theWorkspaceFeedDeliversPluginChangesWithTheSameRunRevision() async throws {
+        let frames = """
+            data: {"type":"STATE_SNAPSHOT","snapshot":{"runs":[{"id":"r","project":"p","path":"/p","task":"t","client":"codex","coordinator_id":"w1","status":"running","workers":[]}],"plugins":{"commander.network":{"coordinator_operations":[]}}}}
+
+            data: {"type":"STATE_DELTA","delta":[{"op":"replace","path":"/plugins/commander.network","value":{"status":"degraded","retryable":true}}]}
+
+
+            """
+        let server = try Server(.socket, body: frames)
+        let (states, error) = await Self.drain(AGUIStream.followWorkspace(socket: server.socket))
+        let last = try #require(states.last)
+        #expect(last.runs.map(\.id) == ["r"])
+        #expect(last.pluginSections?["commander.network"]?["status"]?.stringValue == "degraded")
+        guard case .disconnected? = error as? AGUIStreamError else {
+            Issue.record("The feed ended with \(String(describing: error))")
+            return
+        }
+    }
+
     @Test func theWorkspaceFeedSaysAServiceWithoutTheRouteIsUnsupported() async throws {
         let server = try Server(.socket, status: 404)
         let (states, error) = await Self.drain(AGUIStream.follow(socket: server.socket))

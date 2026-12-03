@@ -320,7 +320,9 @@ struct ContributionRegistry: Sendable {
 
     /// The navigation assembled from every contribution.
     func navigation(_ state: ShellNavigationState, selection: String) -> CommanderNavigation {
-        CommanderNavigation(contributions: contributions(state), selection: selection)
+        var presented = state
+        presented.requestedPlace = selection
+        return CommanderNavigation(contributions: contributions(presented), selection: selection)
     }
 }
 

@@ -10,9 +10,9 @@ import SwiftUI
 //   ShellBandHeading     a band's name, its count and one trailing action (molecule)
 //   ShellAlertBand       what the network is doing, what it confirmed or why it failed (molecule)
 //   ShellColumn          one column of a data table: title, width, alignment (value)
-//   ShellTableHeader     mono header cells on the well (molecule)
+//   ShellTableHeader     column names in the label type and the page's header ink (molecule)
 //   ShellTableRow        one hairline row: selectable cells, then the row's verbs (molecule)
-//   ShellTable           header and rows on one panel, or its empty note (molecule)
+//   ShellTable           header and rows in one region (`themeRegion`), or its empty note (molecule)
 //   ShellServerTag       a server's swatch and name (molecule)
 //   ShellNote            a lamp and one sentence inside a panel (molecule)
 //   ShellPersonCell      a person and the server they are on (molecule)
@@ -160,7 +160,8 @@ extension View {
     }
 }
 
-/// A table's header: column names in `label` on the header fill.
+/// A table's header: column names in `label` on the header fill, in the page's header ink and
+/// the theme's label case.
 struct ShellTableHeader: View {
     @Environment(\.theme) private var theme
     let columns: [ShellColumn]
@@ -170,8 +171,8 @@ struct ShellTableHeader: View {
     var body: some View {
         HStack(spacing: Space.m) {
             ForEach(columns) { column in
-                Text(column.title).themeType(theme.type.label).textCase(nil)
-                    .foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
+                Text(theme.style.labelCase.text(column.title)).themeType(theme.type.label).textCase(nil)
+                    .foregroundStyle(.theme(\.page.headerInk)).lineLimit(1)
                     .shellCell(column)
             }
             if trailing > 0 { Color.clear.frame(width: trailing, height: 1) }
@@ -197,6 +198,11 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
     /// The aside the row opens, by width key, and the row button's stable identifier. A row with
     /// one gets the keyboard back when its aside closes (`pageAsideOpener`).
     var opener: (widthKey: String, id: String)? = nil
+    /// The row button's leaf in the keyboard focus of the window that draws the table, and where
+    /// VoiceOver's focus on it is kept. A row with one is a focus target whether or not the
+    /// system's keyboard navigation is on, so what it opened can hand the keyboard back to it;
+    /// Space and Return open it again.
+    var focus: (scope: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding, key: String)? = nil
     @ViewBuilder var cells: Cells
     @ViewBuilder var verbs: Verbs
 
@@ -205,6 +211,19 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
             if let select, let opener {
                 selectButton(select)
                     .pageAsideOpener(widthKey: opener.widthKey, id: opener.id, isOpen: isSelected, open: select)
+            } else if let select, let focus {
+                selectButton(select)
+                    // A plain button takes the keyboard only while the system's keyboard navigation
+                    // is on. This makes the row a focus target always, so focus can be set on it.
+                    .focusable(true, interactions: [.activate, .edit])
+                    .focused(focus.scope, equals: focus.key)
+                    .accessibilityFocused(focus.voiceOver, equals: focus.key)
+                    // Opening the same row twice changes nothing, so the button's own key handling
+                    // and this one can both run.
+                    .onKeyPress(keys: [.space, .return]) { _ in
+                        select()
+                        return .handled
+                    }
             } else if let select {
                 selectButton(select)
             } else {
@@ -240,8 +259,9 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
 
 extension ShellTableRow where Verbs == EmptyView {
     init(isSelected: Bool = false, spoken: String, hint: String = "Opens the detail", select: (() -> Void)? = nil,
+         focus: (scope: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding, key: String)? = nil,
          @ViewBuilder cells: () -> Cells) {
-        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, cells: cells) { EmptyView() }
+        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, focus: focus, cells: cells) { EmptyView() }
     }
 }
 
@@ -270,7 +290,7 @@ struct ShellTable<Item: Identifiable, Row: View>: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -theme.motion.travel)))
             }
         }
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: items.map { "\($0.id)" })
     }
 }
@@ -302,7 +322,7 @@ struct ShellPersonCell: View {
         HStack(spacing: Space.s) {
             ThemeAvatar(image: nil, name: name, size: 22)
             VStack(alignment: .leading, spacing: 2) {
-                ShellCellFigure(text: name)
+                ShellCellName(text: name, keepsFigureDigits: true)
                 ShellServerTag(id: serverID, name: serverName)
             }
         }
@@ -360,6 +380,27 @@ struct ShellCellText: View {
     }
 }
 
+/// A person's or a worker's name in a table cell, in the theme's `page.nameType`. A handle a
+/// person would copy from a field or a command is data and is not drawn with this.
+struct ShellCellName: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    /// The cell was a `ShellCellFigure` before `page.nameType` existed, so a theme that still draws
+    /// the name in `type.data` keeps that cell's fixed-width digits. A theme with its own name type
+    /// (Quiet) draws the digits as its `name` role does everywhere else.
+    var keepsFigureDigits = false
+
+    var body: some View {
+        (Self.hasFigureDigits(keepsFigureDigits, in: theme) ? Text(text).monospacedDigit() : Text(text))
+            .themeType(theme.page.nameType).lineLimit(1)
+            .foregroundStyle(.theme(\.color.foreground))
+    }
+
+    static func hasFigureDigits(_ keepsFigureDigits: Bool, in theme: Theme) -> Bool {
+        keepsFigureDigits && theme.page.nameType == theme.type.data
+    }
+}
+
 /// A figure or a time in a table cell.
 struct ShellCellFigure: View {
     @Environment(\.theme) private var theme
@@ -408,7 +449,7 @@ struct NetworkInspector<Content: View, Footer: View>: View {
             }
             .padding(.horizontal, theme.space.sectionInset)
             .frame(minHeight: theme.space.tabHeight + Space.s)
-            ThemeRule()
+            ThemeRegionRule()
             content
             if Footer.self != EmptyView.self || note != nil {
                 HStack(spacing: Space.s) {
@@ -422,10 +463,10 @@ struct NetworkInspector<Content: View, Footer: View>: View {
                 .padding(.horizontal, theme.space.sectionInset)
                 .padding(.vertical, Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface.footerFill.color)
+                .background(theme.page.footFill.color)
             }
         }
-        .themePanel()
+        .themeRegion()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityIdentifier("network-inspector")
@@ -471,7 +512,7 @@ struct NetworkInspectorNote: View {
     var lamp: ThemeLamp.Kind = .off
 
     var body: some View {
-        ShellNote(text: text, lamp: lamp).themePanel().accessibilityIdentifier("network-inspector-empty")
+        ShellNote(text: text, lamp: lamp).themeRegion().accessibilityIdentifier("network-inspector-empty")
     }
 }
 

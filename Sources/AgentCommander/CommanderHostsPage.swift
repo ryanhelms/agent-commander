@@ -2,7 +2,7 @@ import SwiftUI
 
 // The Hosts page: the services this app can talk to, and the choice of one.
 //
-//   Molecule   HostListRow (SetupPages.swift), FactColumn, Callout, ThemeStatus
+//   Molecule   HostListRow (SetupPages.swift), FactColumn, RecoveryNote, ThemeStatus
 //   Organisms  CommanderHostList     This Mac, then each headless host; choosing a row shows it
 //              CommanderHostDetail   the shown host's facts, its trouble, and the one action
 //   Page       CommanderHostsPage    WorkspacePage: CollectionInspector(host list | host detail)
@@ -99,11 +99,14 @@ struct CommanderHostList: View {
                 .accessibilityIdentifier("host-row-\(item.id)")
             }
             if let listError {
-                Callout(symbol: "exclamationmark.triangle", title: "The host list can’t be read", detail: listError,
-                        tone: .attention)
-                    .padding(.horizontal, Space.xs).padding(.top, Space.s)
+                RecoveryNote(recovery: SetupRecovery(problem: "The host list can’t be read.",
+                                                     next: "Choose Refresh to read it again.",
+                                                     output: listError, tone: .attention),
+                             outputLines: 4)
+                    .padding(.horizontal, Space.l - 1).padding(.top, Space.s)
+                    .accessibilityIdentifier("hosts-list-recovery")
             }
-            ThemeRule().padding(.horizontal, 14).padding(.top, 14)
+            ThemeRegionRule().padding(.horizontal, 14).padding(.top, 14)
             HStack(spacing: Space.m) {
                 Image(systemName: "book").font(.system(size: theme.type.body.size - 1)).foregroundStyle(.theme(\.color.secondary))
                 VStack(alignment: .leading, spacing: 3) {
@@ -115,7 +118,7 @@ struct CommanderHostList: View {
             .padding(.horizontal, Space.l - 1).padding(.top, 10).padding(.bottom, 6)
         }
         .padding(10)
-        .themePanel()
+        .themeRegion()
     }
 }
 
@@ -170,6 +173,23 @@ struct CommanderHostDetail: View {
         }
     }
 
+    /// A host that failed or dropped, as two sentences that name the footer's one action, with
+    /// agentctl's own detail as output. Nil for a host with nothing to recover from.
+    static func recovery(for entry: CommanderHostEntry) -> SetupRecovery? {
+        guard !entry.isLocal, let detail = entry.detail else { return nil }
+        switch entry.state {
+        case .failed:
+            return SetupRecovery(problem: "Agent Commander couldn’t connect to \(entry.name).",
+                                 next: "Fix what agentctl reports, then choose Try again.", output: detail)
+        case .disconnected:
+            return SetupRecovery(problem: "The SSH connection to \(entry.name) dropped.",
+                                 next: "Wait while agentctl retries, or choose Disconnect to return to This Mac.",
+                                 output: detail, tone: .attention)
+        default:
+            return nil
+        }
+    }
+
     var body: some View {
         let inset = theme.space.sectionInset + 1
         VStack(alignment: .leading, spacing: 0) {
@@ -188,27 +208,26 @@ struct CommanderHostDetail: View {
             HStack(alignment: .top, spacing: Space.l) {
                 if entry.isLocal {
                     FactColumn(label: "Connection", value: "Local socket")
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Runs on", value: "This Mac")
                 } else {
                     FactColumn(label: "Connection", value: "SSH socket")
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Version", value: entry.version ?? "Unknown", monospaced: true)
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     // The API number is short: its column hugs it and the others share the room.
                     FactColumn(label: "API", value: entry.api.map(String.init) ?? "Unknown", monospaced: true, hugs: true)
-                    ThemeRule(vertical: true).frame(height: 42)
+                    ThemeRegionRule(vertical: true).frame(height: 42)
                     FactColumn(label: "Deployed", value: Self.deployed(entry.updated))
                 }
             }
             .padding(.horizontal, inset).padding(.vertical, theme.space.bandTop + 2)
-            if let detail = entry.detail, entry.state == .failed || entry.state == .disconnected {
-                Callout(symbol: entry.stateSymbol,
-                        title: entry.state == .failed ? "\(entry.name) can’t be used" : "\(entry.name) is disconnected",
-                        detail: detail, tone: .attention)
+            if let recovery = Self.recovery(for: entry) {
+                RecoveryNote(recovery: recovery)
                     .padding(.horizontal, inset).padding(.bottom, theme.space.bandTop + 2)
+                    .accessibilityIdentifier("host-recovery")
             }
-            ThemeRule()
+            ThemeRegionRule()
             HStack(spacing: 10) {
                 if entry.state == .connecting { ProgressView().controlSize(.small) } else {
                     Image(systemName: "waveform.path.ecg").font(.system(size: theme.pageType.meta.size))
@@ -220,12 +239,13 @@ struct CommanderHostDetail: View {
                     .help(Self.noteHelp(for: entry) ?? "")
                 Spacer(minLength: Space.m)
                 action
+                    .fixedSize(horizontal: entry.state == .failed || entry.state == .disconnected, vertical: false)
             }
             .padding(.horizontal, inset)
             .frame(minHeight: theme.space.controlHeightLarge + 31)
-            .background(theme.surface.footerFill.color)
+            .background(theme.page.footFill.color)
         }
-        .themePanel()
+        .themeRegion()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Host \(entry.name)")
     }

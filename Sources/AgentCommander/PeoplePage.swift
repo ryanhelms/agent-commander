@@ -73,6 +73,11 @@ struct PeopleGrid: View {
     let avatar: (_ handle: String, _ server: String) -> Data?
     let share: (_ handle: String, _ server: String) -> Void
     let loadAvatar: (_ handle: String, _ server: String) -> Void
+    let selected: NetworkFriendTarget?
+    let returnTo: NeedsYouReviewState.Return?
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
+    let select: (NetworkFriendTarget) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -94,11 +99,17 @@ struct PeopleGrid: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: NetworkLayout.personCell), spacing: Space.l, alignment: .leading)],
                               alignment: .leading, spacing: 0) {
                         ForEach(group.people) { person in
-                            MultiplayerFriendRow(person: person, avatar: avatar(person.handle, person.server),
-                                                 canShare: group.canShare, isBusy: isBusy) {
-                                share(person.handle, group.server.id)
-                            }
-                            .task(id: person.id) { if person.hasAvatar { loadAvatar(person.handle, person.server) } }
+                            let target = NetworkFriendTarget(server: person.server, handle: person.handle)
+                            let link = PeopleFriendLink(server: target.server, handle: target.handle)?.url?.absoluteString
+                            PeopleFriendCell(person: person, group: group, target: target, isSelected: selected == target,
+                                             avatar: avatar(target.handle, target.server), isBusy: isBusy, focus: focus,
+                                             spokenRow: spokenRow, select: { select(target) },
+                                             share: { share(target.handle, target.server) })
+                                .contextMenu {
+                                    if let link { Button("Copy Link to Friend") { PeopleFriendLink.copy(link) } }
+                                }
+                                .modifier(NeedsYouRowReveal(id: reveal(target)))
+                                .task(id: person.id) { if person.hasAvatar { loadAvatar(target.handle, target.server) } }
                         }
                     }
                     .padding(.horizontal, Space.m)
@@ -109,6 +120,84 @@ struct PeopleGrid: View {
         }
         .themePanel()
     }
+
+    private func reveal(_ target: NetworkFriendTarget) -> String? {
+        if selected == target { return "people-person-open-\(target.rowID)" }
+        guard let returnTo, returnTo.id == target.rowID else { return nil }
+        return "people-person-return-\(returnTo.id)-\(returnTo.token)"
+    }
+}
+
+/// The friend grid’s identity button and its separate Share action.
+private struct PeopleFriendCell: View {
+    let person: MultiplayerContactEntry
+    let group: MultiplayerFriendGroup
+    let target: NetworkFriendTarget
+    let isSelected: Bool
+    let avatar: Data?
+    let isBusy: Bool
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
+    let select: () -> Void
+    let share: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Button(action: select) {
+                HStack(spacing: Space.s) {
+                    ThemeLamp(kind: person.presence.lamp).frame(width: 20)
+                    ThemeAvatar(image: avatar, name: person.title)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: Space.xs) {
+                            Text(person.title).font(ThemeRole.name).foregroundStyle(ThemeRole.foreground)
+                                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                            if let badge = person.linkBadge { ThemeBadge(text: badge, symbol: "link") }
+                        }
+                        Text([person.handleCaption, person.caption].compactMap { $0 }.joined(separator: ", "))
+                            .font(ThemeRole.sub).foregroundStyle(.inkSecondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(ShellSelectable(isSelected: isSelected))
+            .focusable(true, interactions: [.activate, .edit])
+            .focused(focus, equals: target.rowID)
+            .accessibilityFocused(spokenRow, equals: target.rowID)
+            .onKeyPress(keys: [.space, .return]) { _ in
+                select()
+                return .handled
+            }
+            .accessibilityLabel("\(person.title) on \(group.server.displayName), \(person.caption)")
+            .accessibilityHint("Opens the friend’s details")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("people-person-\(person.id)")
+            Button("Share", action: share)
+                .buttonStyle(MultiplayerTrayButtonStyle())
+                .disabled(isBusy || !group.canShare)
+                .help(group.canShare ? "Share a resource with \(person.title)" : "Add a resource on this server first")
+                .accessibilityLabel("Share with \(person.title)")
+        }
+    }
+}
+
+extension NetworkFriendTarget {
+    /// Resolve both fields against a currently visible server group.
+    func listed(in groups: [MultiplayerFriendGroup]) -> (person: MultiplayerContactEntry, group: MultiplayerFriendGroup)? {
+        guard let group = groups.first(where: { $0.id == server && $0.isOnline }),
+              let person = group.people.first(where: { $0.server == server && $0.handle == handle }) else { return nil }
+        return (person, group)
+    }
+
+    func activity(in events: [MultiplayerActivityEvent]) -> [MultiplayerActivityEvent] {
+        events.filter { $0.server == server && $0.actor == handle }
+    }
+}
+
+extension WindowFocus {
+    var friendRows: WindowFocusScope { scope(plugin: PeopleSystemPlugin.pluginID, kind: "friend-row") }
 }
 
 /// What the People aside shows, from the open thing that wins. The model's own (the grant sheet, a
@@ -207,8 +296,67 @@ struct PeopleActivityInspector: View {
     }
 }
 
+/// The listed friend’s identity and activity, with the existing grant form as the Share action.
+private struct PeopleFriendInspector: View {
+    let target: NetworkFriendTarget
+    let person: MultiplayerContactEntry
+    let group: MultiplayerFriendGroup
+    let pages: NetworkPages
+    @State private var showsAll = false
+
+    var body: some View {
+        let state = pages.content
+        let events = target.activity(in: state.activity)
+        NetworkInspector(title: person.title, serverID: target.server, serverName: group.server.displayName,
+                         state: (person.presence.lamp, person.presence.title, .neutral),
+                         note: group.canShare ? nil : "Add a resource on this server before you share.") {
+            ThemeBand {
+                HStack(alignment: .top, spacing: Space.m) {
+                    ThemeAvatar(image: state.avatar(target.handle, on: target.server), name: person.title, size: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ThemeSummaryLine(label: "Handle", value: target.handle.multiplayerDisplay)
+                        if !person.statusMessage.isEmpty {
+                            ThemeSummaryLine(label: "Status", value: person.statusMessage.multiplayerDisplay)
+                        }
+                        if !person.alsoOn.isEmpty {
+                            ThemeSummaryLine(label: "Also on", value: person.alsoOn.formatted(.list(type: .and)))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            ThemeBand {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    ShellBandHeading(title: "Activity", count: "\(events.count)")
+                    if events.isEmpty {
+                        ShellNote(text: "No activity for this friend in the current feed.")
+                    } else {
+                        ForEach(showsAll ? events : Array(events.prefix(6))) { event in
+                            MultiplayerActivityRow(event: event, serverName: group.server.displayName,
+                                                   color: ThemeRole.swatch(for: target.server), isNew: false, now: state.now)
+                        }
+                        if events.count > 6 {
+                            Button(showsAll ? "Show fewer" : "Show all \(events.count)") { showsAll.toggle() }
+                                .buttonStyle(ThemeButtonStyle())
+                        }
+                    }
+                }
+            }
+        } footer: {
+            Button("Share") { pages.actions.share(target.server, target.handle, nil) }
+                .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                .disabled(state.isBusy || !group.canShare)
+                .accessibilityLabel("Share with \(person.title)")
+        }
+        .accessibilityIdentifier("people-person-inspector")
+    }
+}
+
 /// People.
 struct PeoplePage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
     let pages: NetworkPages
     /// The panel opened from the header: you on each server, or the activity feed.
     @State private var panel: PeopleAside.Panel?
@@ -220,15 +368,31 @@ struct PeoplePage: View {
     static let activityAsideKey = "network.people.activity"
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus.friendRows) }
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
         let state = pages.content, actions = pages.actions
         let requests = state.friendRequests
         let addable = state.online.filter { $0.summary.state != .certChanged }
         let friendRequest = requests.first(where: { $0.id == pages.selection.friend })?.id
         let aside = PeopleAside.resolve(grant: pages.selection.grant,
                                         composer: NetworkComposerPanel.isShown(pages) ? pages.selection.composer : nil,
-                                        editingProfile: state.profileServer != nil, friendRequest: friendRequest, panel: panel)
+                                        editingProfile: state.profileServer != nil, friendRequest: friendRequest,
+                                        panel: pages.selection.person == nil ? panel : nil)
+        let target = aside == nil ? pages.selection.person : nil
+        let review = pages.selection.personReview
+        let shown = target.map { NeedsYouReviewLayout.shown(review.mode(for: $0.rowID), width: width) }
         // Add friend, Invite and Membership open in the aside, not on the page.
-        NetworkPageScaffold(place: NetworkPlace.people, pages: pages, showsComposerInline: false) {
+        return NetworkPageScaffold(place: NetworkPlace.people, pages: pages, showsComposerInline: false) {
             Button("Profile") { open(.you) }.buttonStyle(ThemeButtonStyle())
                 .help("Your profile on each server, with Invite and Membership")
                 .accessibilityIdentifier("people-you")
@@ -265,18 +429,106 @@ struct PeoplePage: View {
                                      note: "Someone on two servers counts once.")
                     PeopleGrid(groups: state.people, isBusy: state.isBusy, avatar: state.avatar,
                                share: { handle, server in actions.share(server, handle, nil) },
-                               loadAvatar: actions.loadAvatar)
+                               loadAvatar: actions.loadAvatar, selected: target, returnTo: review.returnTo,
+                               focus: focus, spokenRow: $spokenRow, select: select(person:))
+                        .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo,
+                                                           listed: state.people.filter(\.isOnline).flatMap(\.people).map {
+                                                               NetworkFriendTarget(server: $0.server, handle: $0.handle).rowID
+                                                           },
+                                                           isCovered: aside != nil || target != nil, rows: focus,
+                                                           voiceOver: $spokenRow))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             // One aside at a time; the activity feed keeps its own width.
-            .pageAside(widthKey: Self.asideKey, isPresented: aside.map { $0 != .activity } ?? false,
-                       label: label(aside)) {
-                if let aside, aside != .activity { content(aside, requests: requests) }
+            .pageAside(widthKey: Self.asideKey,
+                       isPresented: (aside.map { $0 != .activity } ?? false) || shown == .aside,
+                       label: target == nil ? label(aside) : "Friend") {
+                if let target, shown == .aside {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        reviewBar(target, shown: .aside, width: width).themePanel()
+                        friendInspector(target)
+                    }
+                } else if let aside, aside != .activity {
+                    content(aside, requests: requests)
+                }
             }
             .pageAside(widthKey: Self.activityAsideKey, isPresented: aside == .activity, label: "Activity") {
                 PeopleActivityInspector(pages: pages, close: { panel = nil })
             }
+        }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay(alignment: .topLeading) {
+            if let target, shown == .full {
+                fullReview(target, width: width).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+        .onChange(of: pages.selection.person) { _, selected in
+            if selected != nil { panel = nil }
+        }
+    }
+
+    private func reviewBar(_ target: NetworkFriendTarget, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let link = target.listed(in: pages.content.people).flatMap { _ in
+            PeopleFriendLink(server: target.server, handle: target.handle)?.url?.absoluteString
+        }
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.personReview.mode(for: target.rowID),
+                                offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link,
+                                origin: "People", identifier: "people-friend-review", subject: "friend") { action in
+            switch action {
+            case .close:
+                close(target)
+            case .setMode(let mode):
+                var selection = pages.selection
+                selection.personReview.setMode(mode, for: target.rowID)
+                pages.actions.select(selection)
+            case .copy(let address):
+                PeopleFriendLink.copy(address)
+            case .answer, .choose, .openSource:
+                break
+            }
+        }
+    }
+
+    private func fullReview(_ target: NetworkFriendTarget, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            reviewBar(target, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                friendInspector(target)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("people-friend-review")
+    }
+
+    @ViewBuilder private func friendInspector(_ target: NetworkFriendTarget) -> some View {
+        if let listed = target.listed(in: pages.content.people) {
+            PeopleFriendInspector(target: target, person: listed.person, group: listed.group, pages: pages)
+                .id(target.rowID)
+        } else {
+            let looking = pages.selection.lookingForPerson
+            NetworkInspector(title: "Friend", state: looking ? (.waiting, "Looking", .neutral) : (.off, "Not found", .neutral)) {
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ThemeSummaryLine(label: "Handle", value: target.handle.multiplayerDisplay)
+                        ThemeSummaryLine(label: "Server", value: target.server.multiplayerDisplay)
+                        NetworkInspectorNote(text: looking ? "Looking for this person among your friends…"
+                                             : "This server doesn’t list that friend. The server may be offline or the handle may have changed.",
+                                             lamp: looking ? .waiting : .off)
+                    }
+                }
+            }
+            .accessibilityIdentifier("people-person-unlisted")
         }
     }
 
@@ -321,12 +573,35 @@ private extension PeoplePage {
         if id != nil { panel = nil }
         var next = pages.selection
         next.friend = id
+        next.person = nil
+        next.lookingForPerson = false
+        pages.actions.select(next)
+    }
+
+    func select(person target: NetworkFriendTarget) {
+        guard pages.selection.person != target else { return }
+        panel = nil
+        var next = pages.selection
+        next.friend = nil
+        next.person = target
+        next.lookingForPerson = false
+        next.grant = nil
+        next.composer = nil
+        pages.actions.select(next)
+    }
+
+    func close(_ target: NetworkFriendTarget) {
+        guard pages.selection.person == target else { return }
+        var next = pages.selection
+        next.person = nil
+        next.lookingForPerson = false
+        next.personReview.close(target.rowID)
         pages.actions.select(next)
     }
 
     /// Opens a header panel. A friend request open in the aside gives way to it.
     func open(_ next: PeopleAside.Panel) {
-        if pages.selection.friend != nil { select(friend: nil) }
+        if pages.selection.friend != nil || pages.selection.person != nil { select(friend: nil) }
         panel = next
     }
 }

@@ -10,7 +10,7 @@ import SwiftUI
 //   NeedsYouReviewContext   what the page needs to draw a review (values and intents)
 //   NeedsYouFactList        labelled lines of identity or scope
 //   NeedsYouCopyLink        copies the request's link and says so
-//   NeedsYouReviewBar       back or title, the mode, the link and close
+//   NeedsYouReviewBar       back or title, the mode, the link and close, on the page's band fill
 //   NeedsYouReviewAnswer    a worker's answer: one button per choice, or a field and Send reply
 //   (NeedsYouToolCallCard   the exact write tool call an approval is about: NeedsYouToolCall.swift)
 //   NeedsYouRowFocus        the rows' keyboard focus (a scope of the window's) and VoiceOver focus, by request
@@ -91,6 +91,7 @@ struct NeedsYouFactList: View {
 struct NeedsYouCopyLink: View {
     @Environment(\.theme) private var theme
     let link: String
+    var subject = "request"
     let copy: (String) -> Void
     @State private var copied = false
 
@@ -110,14 +111,16 @@ struct NeedsYouCopyLink: View {
             }
         }
         .buttonStyle(ThemeButtonStyle(compact: true))
-        .help("Copy a link that opens this request in Agent Commander on this Mac")
-        .accessibilityLabel(copied ? "Copied link" : "Copy link to this request")
+        .help("Copy a link that opens this \(subject) in Agent Commander on this Mac")
+        .accessibilityLabel(copied ? "Copied link" : "Copy link to this \(subject)")
         .accessibilityIdentifier("needs-you-copy-link")
         .animation(theme.motion.animation(theme.motion.fast), value: copied)
     }
 }
 
-/// The review's first row: the way back, how it is shown, the link and close.
+/// The review's first row: the way back, how it is shown, the link and close. It is a band of the
+/// review's region, on the page's band fill (`page.footFill`): a theme whose regions are open
+/// draws no band.
 struct NeedsYouReviewBar: View {
     @Environment(\.theme) private var theme
     /// How the review is shown now, and the mode chosen for this request.
@@ -126,6 +129,13 @@ struct NeedsYouReviewBar: View {
     /// False when the window is too narrow to show the review beside the list.
     let offersAside: Bool
     let link: String?
+    /// The list the full view goes back to, as its page names it. Another list that opens its own
+    /// requests in place (Network, Approvals) names itself here.
+    var origin = "Needs you"
+    /// The prefix of the bar's accessibility identifiers, so each list's bar is told apart.
+    var identifier = "needs-you-review"
+    /// The item this list shows, in the control labels.
+    var subject = "request"
     let act: (NeedsYouReviewAction) -> Void
 
     var body: some View {
@@ -134,14 +144,14 @@ struct NeedsYouReviewBar: View {
                 Button { act(.close) } label: {
                     HStack(spacing: Space.xs) {
                         Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .semibold)).accessibilityHidden(true)
-                        Text("Needs you")
+                        Text(origin)
                     }
                 }
                 .buttonStyle(ThemeButtonStyle(compact: true))
                 .keyboardShortcut(.cancelAction)
-                .help("Back to the list, at this request’s row (Esc)")
-                .accessibilityLabel("Back to Needs you")
-                .accessibilityIdentifier("needs-you-review-back")
+                .help("Back to the list, at this \(subject)’s row (Esc)")
+                .accessibilityLabel("Back to \(origin)")
+                .accessibilityIdentifier("\(identifier)-back")
             } else {
                 ThemeHeading(text: "Review").accessibilityAddTraits(.isHeader)
             }
@@ -149,24 +159,24 @@ struct NeedsYouReviewBar: View {
             if offersAside {
                 ShellSegments(options: NeedsYouReviewMode.allCases.map {
                                   (value: $0, title: $0.title,
-                                   help: $0 == .aside ? "Show this request beside the list" : "Show this request as a full view")
+                                   help: $0 == .aside ? "Show this \(subject) beside the list" : "Show this \(subject) as a full view")
                               },
                               selection: mode, choose: { act(.setMode($0)) })
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel("How this request is shown")
-                    .accessibilityIdentifier("needs-you-review-mode")
+                    .accessibilityLabel("How this \(subject) is shown")
+                    .accessibilityIdentifier("\(identifier)-mode")
             }
-            if let link { NeedsYouCopyLink(link: link) { act(.copy($0)) } }
+            if let link { NeedsYouCopyLink(link: link, subject: subject) { act(.copy($0)) } }
             if shown == .aside {
                 SymbolButton(symbol: "xmark", label: "Close the review (Esc)", size: 10) { act(.close) }
                     .foregroundStyle(.theme(\.color.secondary))
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("needs-you-review-close")
+                    .accessibilityIdentifier("\(identifier)-close")
             }
         }
         .padding(.horizontal, theme.space.sectionInset)
         .frame(minHeight: theme.space.tabHeight + Space.s)
-        .background(theme.surface.footerFill.color)
+        .background(theme.page.footFill.color)
     }
 }
 
@@ -383,7 +393,8 @@ struct NeedsYouOpenRow: View {
             HStack(alignment: .center, spacing: 0) {
                 NeedsYouOriginCell(origin: item.origin)
                     .frame(width: NeedsYouLayout.originWidth, alignment: .leading)
-                ThemeRule(vertical: true)
+                // Who asks and what they ask are two facts in a line: the page's region rule.
+                ThemeRegionRule(vertical: true)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: Space.s) {
                         Text(item.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
@@ -491,7 +502,8 @@ struct NeedsYouReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             NeedsYouReviewBar(shown: shown, mode: mode, offersAside: offersAside, link: item == nil ? nil : link, act: act)
-            ThemeRule()
+            // The rules under the bar and over the decision are the region's: an open region parts them with space.
+            ThemeRegionRule()
             ScrollView(.vertical) {
                 Group {
                     if let item { request(item) } else { unlisted }
@@ -501,12 +513,12 @@ struct NeedsYouReview: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             if let item, subject.phase.isOpen {
-                ThemeRule()
+                ThemeRegionRule()
                 decision(item)
                     .padding(.horizontal, inset)
                     .padding(.vertical, Space.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.surface.footerFill.color)
+                    .background(theme.page.footFill.color)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -530,7 +542,7 @@ struct NeedsYouReview: View {
                     evidence
                 }
                 .frame(minWidth: NeedsYouReviewLayout.reviewMinimum, maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
-                ThemeRule(vertical: true)
+                ThemeRegionRule(vertical: true)
                 VStack(alignment: .leading, spacing: theme.space.sectionGap) { facts }
                     .frame(width: 280, alignment: .leading)
             }

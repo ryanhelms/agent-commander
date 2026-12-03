@@ -88,8 +88,8 @@ struct ShellTemplate<Navigation: View, Leading: View, Trailing: View, Canvas: Vi
                 .padding(.leading, ShellLayout.windowControls)
                 .padding(.trailing, Space.l)
                 .frame(height: Metric.toolbarHeight)
-                .background { if !theme.navigationFloats { theme.color.well.color } }
-                if !theme.navigationFloats { ThemeRule() }
+                .background { if !theme.navigationFloats { theme.shell.navigationFill.color } }
+                if !theme.navigationFloats, theme.shell.navigationRule > 0 { ThemeRule() }
                 frame
             }
             .background(theme.material.windowFill.color)
@@ -98,8 +98,9 @@ struct ShellTemplate<Navigation: View, Leading: View, Trailing: View, Canvas: Vi
 
     private var frame: some View {
         // A floating navigation leaves the canvas a rounded top-leading corner, as the cockpit
-        // does. A docked one meets the canvas on a hairline, with square corners.
-        let corner = UnevenRoundedRectangle(topLeadingRadius: theme.navigationFloats ? Radius.canvas : 0, style: .continuous)
+        // does. A docked one meets the canvas on a hairline with square corners, or, where the
+        // theme lifts the content surface off the window, on that surface's rounded corner.
+        let corner = UnevenRoundedRectangle(topLeadingRadius: theme.shell.canvasRadius, style: .continuous)
         return HStack(spacing: 0) {
             navigation
             canvas

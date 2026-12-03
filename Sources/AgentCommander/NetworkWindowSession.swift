@@ -83,9 +83,12 @@ struct NetworkToolbarHost {
         return NetworkWindowRoutes.contains(item, on: server, model: model)
     }
 
-    func openWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState) {
+    /// `awaited` is true for a link's item, which no catalog checked. It opens in this window's
+    /// page state as a link, and the page looks for it. The tray's route is never moved.
+    func openWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState,
+                        awaited: Bool = false) {
         guard let model, let pages else { return }
-        NetworkWindowRoutes.show(item, on: server, in: ui, state: pages, model: model)
+        NetworkWindowRoutes.show(item, on: server, in: ui, state: pages, model: model, awaited: awaited)
     }
 
     var network: ShellNetwork { readNetwork() }

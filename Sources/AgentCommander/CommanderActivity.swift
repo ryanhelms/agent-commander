@@ -759,8 +759,9 @@ enum CommanderActivity {
     /// The entries with each Commander call given the current state of what it is about, read
     /// from the run by exact ID: a request's status and answer, a follow-up's status on its target
     /// worker, an integration's candidate status. Every other entry is unchanged.
-    static func annotate(_ entries: [TranscriptEntry], live: CommanderLiveState) -> [TranscriptEntry] {
-        guard !live.isEmpty else { return entries }
+    static func annotate(_ entries: [TranscriptEntry], live: CommanderLiveState, console: String? = nil,
+                         networkOperations: [String: NetworkOperationRecord] = [:]) -> [TranscriptEntry] {
+        guard !live.isEmpty || !networkOperations.isEmpty else { return entries }
         return entries.map { entry in
             guard let call = CommanderCall(entry: entry) else { return entry }
             var facts = entry.commander ?? CommanderCallFacts()
@@ -772,6 +773,8 @@ enum CommanderActivity {
                 facts.liveOperationStatus = status
             } else if call.tool == .integrate, let id = call.operationID, let status = live.integrations[id] {
                 facts.liveOperationStatus = status
+            } else if let record = NetworkOperationLine.row(for: call, console: console, in: networkOperations) {
+                facts.liveOperationStatus = record.state.rawValue
             } else if call.tool == .delegate, let id = call.field("id"), let state = live.workers[id] {
                 // The delegated worker's state now, by the exact ID the call returned.
                 facts.liveOperationStatus = state
