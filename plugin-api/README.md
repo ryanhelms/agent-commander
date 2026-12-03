@@ -83,6 +83,23 @@ handler or authorize anyone. Third-party descriptions remain visible as
 metadata but have no executable operation binding yet; their scoped tools keep
 using the existing grant and host path. There is no external binding catalog.
 
+Operation contributions are checked before decoding for exact duplicate JSON
+member names, invalid UTF-8 or Unicode escapes, and the 64 KiB descriptor
+limit. This deliberately rejects oversized programmatic system contributions too;
+it is not evidence that those contributions were previously size-bounded. Distinct
+case-sensitive names are retained, including schema property
+names. The generic validator does not resolve every possible case-distinct
+schema-keyword alias; feature-specific binding checks must fail closed on
+descriptor shapes they do not support.
+
+`service.DeviceOperationBindings` separately reports compiled system device-client
+bindings joined to the same contribution registry. A system description must match
+exactly one compiled service-route or device-client binding; a device target is not
+a service route. This metadata proves neither remote availability nor authority.
+Network thread uses its feature-owned fixed binding while the device retains its
+coordinator proof and access checks. Dynamic, output, policy and comprehensive
+CLI/MCP parity remain open.
+
 For delegation only, Agents owns `internal/agentsoperations/delegate_bindings.json`,
 which contains its versioned operation descriptor and explicit CLI/MCP compatibility
 mapping. `make generate` produces the Agents adapter and managed MCP input from

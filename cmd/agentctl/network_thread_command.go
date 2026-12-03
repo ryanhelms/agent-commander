@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,24 +14,13 @@ import (
 )
 
 var networkThreadCommand = command{
-	name:  "network-thread",
+	name:  networkclient.ThreadCLIName,
 	usage: "  agentctl network-thread [--text TEXT] REQUEST  Read or comment on a network thread",
 	run: func(ctx context.Context, _ commandEnv, args []string) error {
-		flags := flag.NewFlagSet("network-thread", flag.ContinueOnError)
-		flags.SetOutput(io.Discard)
-		comment := flags.String("text", "", "comment text")
-		if err := flags.Parse(args[1:]); err != nil {
+		input, err := networkclient.ParseThreadCLI(args[1:])
+		if err != nil {
 			return err
 		}
-		if flags.NArg() != 1 {
-			return errors.New("usage: agentctl network-thread [--text TEXT] REQUEST")
-		}
-		var text *string
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "text" {
-				text = comment
-			}
-		})
 		if os.Getenv("AGENT_COMMANDER_ROLE") != "coordinator" {
 			return errors.New("network thread needs a Commander-managed coordinator")
 		}
@@ -50,9 +37,9 @@ var networkThreadCommand = command{
 		if err != nil {
 			return err
 		}
-		data, err := mcpbridge.NetworkThread(ctx, socket, token, run, actor, flags.Arg(0), text)
+		data, err := mcpbridge.NetworkThread(ctx, socket, token, run, actor, input.Request, input.Text)
 		if err != nil {
-			if text != nil && *text != "" {
+			if input.Text != nil && *input.Text != "" {
 				return fmt.Errorf("network thread comment may have been posted; read the thread before retrying: %w", err)
 			}
 			return err
@@ -62,7 +49,7 @@ var networkThreadCommand = command{
 		signal.Notify(pipe, syscall.SIGPIPE)
 		defer signal.Stop(pipe)
 		_, err = os.Stdout.Write(data)
-		if err != nil && text != nil && *text != "" {
+		if err != nil && input.Text != nil && *input.Text != "" {
 			return fmt.Errorf("network thread comment may have been posted; read the thread before retrying: %w", err)
 		}
 		return err

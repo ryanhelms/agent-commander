@@ -25,10 +25,7 @@ type networkInbox struct {
 	AfterMessageID string `json:"afterMessageId,omitempty" jsonschema:"last inbox message ID processed; omit to read the retained window"`
 	WaitSeconds    int    `json:"waitSeconds,omitempty" jsonschema:"wait up to 10 seconds for a message; omit for an immediate snapshot"`
 }
-type networkThread struct {
-	Request string `json:"request" jsonschema:"request ID for the thread"`
-	Text    string `json:"text,omitempty" jsonschema:"comment to add to the thread"`
-}
+type networkThread = networkclient.ThreadMCPInput
 
 type networkBoard struct {
 	Op        string `json:"op,omitempty" jsonschema:"list (default), claim, release, complete or comment"`
@@ -65,15 +62,15 @@ func registerNetworkTools(s *mcp.Server, run, actor, token, path string) error {
 	const limits = " Agents cannot accept friends or create or change grants."
 	device := newDeviceCoordinator(path, token, run, actor)
 	register(s, "commander_network_online", "List contacts with their presence and shared resources."+limits, func(ctx context.Context, in struct{}) (json.RawMessage, error) {
-		return device.post(ctx, "online", json.RawMessage(`{}`))
+		return device.PostDevice(ctx, "online", json.RawMessage(`{}`))
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "commander_network_thread", Description: "Read a request's thread. Include text to add a comment." + limits}, func(ctx context.Context, req *mcp.CallToolRequest, _ networkThread) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: networkclient.ThreadMCPName, Description: "Read a request's thread. Include text to add a comment." + limits}, func(ctx context.Context, req *mcp.CallToolRequest, _ networkThread) (*mcp.CallToolResult, any, error) {
 		// Forward the validated arguments so an explicitly supplied empty text survives.
-		return textResult(device.post(ctx, "thread", req.Params.Arguments))
+		return textResult(networkclient.ThreadBinding().Invoke(ctx, device, req.Params.Arguments))
 	})
 	register(s, "commander_network_board", "List shared workspaces, their claims and task-board cards, and claim, release, complete or comment on cards in workspaces your owner belongs to."+limits, func(ctx context.Context, in networkBoard) (json.RawMessage, error) {
 		b, _ := json.Marshal(in)
-		return device.post(ctx, "board", b)
+		return device.PostDevice(ctx, "board", b)
 	})
 	return nil
 }

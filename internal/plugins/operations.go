@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"agentcommander/internal/argumentdigest"
 	pluginapi "agentcommander/plugin-api"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -53,6 +54,13 @@ func Operations(snapshot pluginapi.ContributionSnapshot) ([]OperationContributio
 	counts := map[key]int{}
 	for _, c := range snapshot.Contributions {
 		if c.Point != OperationPoint {
+			continue
+		}
+		// Snapshot values retain their original JSON members. Reject ambiguous
+		// or invalid Unicode before any decoder can collapse them. The bound
+		// matches the plugin manifest input limit and applies to system entries.
+		if len(c.Value) > maxManifestBytes || argumentdigest.ValidateNetworkObject(c.Value) != nil {
+			problems[c.Owner] = append(problems[c.Owner], fmt.Sprintf("%s entry: invalid or oversized operation JSON", OperationPoint))
 			continue
 		}
 		var document any

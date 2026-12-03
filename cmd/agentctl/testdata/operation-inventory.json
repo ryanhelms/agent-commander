@@ -2420,6 +2420,18 @@
       "reason": "no verified MCP adapter"
     },
     {
+      "scope": "operation/commander.network.thread@1/cli",
+      "reason": "CLI grammar and binding are not fully verified by the inventory"
+    },
+    {
+      "scope": "operation/commander.network.thread@1/device",
+      "reason": "device-client binding is not represented in the inventory"
+    },
+    {
+      "scope": "operation/commander.network.thread@1/mcp",
+      "reason": "MCP binding is not verified by the inventory"
+    },
+    {
       "scope": "route/DELETE /v1/plugins/{id}/{path...}",
       "reason": "no verified operation binding"
     },

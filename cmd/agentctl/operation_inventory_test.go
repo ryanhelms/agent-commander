@@ -74,7 +74,7 @@ func canonicalSchema(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(schema)
 }
 
-func makeOperationInventory(commands []command, routes []service.Route, tools []mcpbridge.ToolDescriptor, bindings []service.OperationBinding) (operationInventory, error) {
+func makeOperationInventory(commands []command, routes []service.Route, tools []mcpbridge.ToolDescriptor, bindings []service.OperationBinding, devices ...service.DeviceOperationBinding) (operationInventory, error) {
 	out := operationInventory{Version: 1, Commands: []inventoryCommand{}, Routes: []inventoryRoute{}, MCP: []inventoryMCP{}, Bindings: []inventoryBinding{}, Unresolved: []inventoryUnresolved{}}
 	seen := map[string]bool{}
 	unique := func(kind, name string) error {
@@ -125,6 +125,18 @@ func makeOperationInventory(commands []command, routes []service.Route, tools []
 		out.Unresolved = append(out.Unresolved,
 			inventoryUnresolved{"operation/" + key + "/cli", "no verified CLI adapter"},
 			inventoryUnresolved{"operation/" + key + "/mcp", "no verified MCP adapter"})
+	}
+	// Device-client registrations are not service routes. This inventory has
+	// no versioned device-binding field yet, so retain explicit unresolved scopes.
+	for _, binding := range devices {
+		key := fmt.Sprintf("%s@%d", binding.Operation.ID, binding.Operation.Version)
+		if err := unique("device binding", key); err != nil {
+			return out, err
+		}
+		out.Unresolved = append(out.Unresolved,
+			inventoryUnresolved{"operation/" + key + "/device", "device-client binding is not represented in the inventory"},
+			inventoryUnresolved{"operation/" + key + "/cli", "CLI grammar and binding are not fully verified by the inventory"},
+			inventoryUnresolved{"operation/" + key + "/mcp", "MCP binding is not verified by the inventory"})
 	}
 	for _, route := range routes {
 		if err := unique("route", route.Pattern); err != nil {
@@ -198,6 +210,7 @@ type operationInventorySources struct {
 	routes   []service.Route
 	tools    []mcpbridge.ToolDescriptor
 	bindings []service.OperationBinding
+	devices  []service.DeviceOperationBinding
 }
 
 func collectOperationInventorySources(t *testing.T) operationInventorySources {
@@ -210,17 +223,21 @@ func collectOperationInventorySources(t *testing.T) operationInventorySources {
 	if len(problems) != 0 {
 		t.Fatalf("operation binding problems: %v", problems)
 	}
+	devices, deviceProblems := service.DeviceOperationBindings(handler)
+	if len(deviceProblems) != 0 {
+		t.Fatalf("device operation binding problems: %v", deviceProblems)
+	}
 	tools, err := mcpbridge.ToolDescriptors(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return operationInventorySources{systemCommands(), service.Routes(handler), tools, bindings}
+	return operationInventorySources{systemCommands(), service.Routes(handler), tools, bindings, devices}
 }
 
 func collectOperationInventory(t *testing.T) operationInventory {
 	t.Helper()
 	sources := collectOperationInventorySources(t)
-	inventory, err := makeOperationInventory(sources.commands, sources.routes, sources.tools, sources.bindings)
+	inventory, err := makeOperationInventory(sources.commands, sources.routes, sources.tools, sources.bindings, sources.devices...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +280,7 @@ func TestOperationInventoryMatchesBaseline(t *testing.T) {
 
 func TestOperationInventoryDetectsRegistrationAndSchemaChanges(t *testing.T) {
 	sources := collectOperationInventorySources(t)
-	baseline, err := makeOperationInventory(sources.commands, sources.routes, sources.tools, sources.bindings)
+	baseline, err := makeOperationInventory(sources.commands, sources.routes, sources.tools, sources.bindings, sources.devices...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +323,7 @@ func TestOperationInventoryDetectsRegistrationAndSchemaChanges(t *testing.T) {
 			changed.routes = slices.Clone(sources.routes)
 			changed.tools = slices.Clone(sources.tools)
 			tc.change(&changed)
-			inventory, err := makeOperationInventory(changed.commands, changed.routes, changed.tools, changed.bindings)
+			inventory, err := makeOperationInventory(changed.commands, changed.routes, changed.tools, changed.bindings, changed.devices...)
 			if err != nil {
 				t.Fatal(err)
 			}
