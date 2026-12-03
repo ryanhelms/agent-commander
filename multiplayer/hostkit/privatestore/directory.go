@@ -89,19 +89,43 @@ func openDirectory(path string, legacyReadableLeaf bool) (*Directory, error) {
 		return nil, err
 	}
 	d := &Directory{parts: parts, dirs: []*os.File{os.NewFile(uintptr(fd), "/")}, legacyReadableLeaf: legacyReadableLeaf}
+	owned := true
+	defer closeDirectoryOnPanic(func() error {
+		if !owned {
+			return nil
+		}
+		owned = false
+		return d.Close()
+	})
 	for _, part := range parts {
 		fd, err = unix.Openat(int(d.dirs[len(d.dirs)-1].Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
+			owned = false
 			d.Close()
 			return nil, err
 		}
 		d.dirs = append(d.dirs, os.NewFile(uintptr(fd), part))
 	}
 	if err := d.validate(); err != nil {
+		owned = false
 		d.Close()
 		return nil, err
 	}
 	return d, nil
+}
+
+// Attempt to close the held chain on a recoverable panic, while preserving
+// that original panic even if closing fails or panics. A failed close remains
+// uncertain; fatal runtime failures and descriptors not yet held are outside
+// this best-effort guard.
+func closeDirectoryOnPanic(closeHeld func() error) {
+	if recovered := recover(); recovered != nil {
+		func() {
+			defer func() { _ = recover() }()
+			_ = closeHeld()
+		}()
+		panic(recovered)
+	}
 }
 
 func (d *Directory) Close() error {

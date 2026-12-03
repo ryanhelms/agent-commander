@@ -41,26 +41,49 @@ func OpenBrokerAnchor() (*BrokerAnchor, error) {
 		return nil, fmt.Errorf("%w: %v", ErrBrokerAnchorUnavailable, err)
 	}
 	anchor := &BrokerAnchor{dir: dir}
-	dir.mu.Lock()
-	anchor.identity, err = directoryIdentity(dir.dirs[len(dir.dirs)-1])
-	if err == nil {
-		for _, part := range dir.dirs {
-			var mount string
-			mount, err = mountIdentity(part)
-			if err != nil {
-				break
+	owned := true
+	// Once acquired, keep the chain owned even if a later check panics. The
+	// bridge treats the panic as unavailable; cleanup is best effort only.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if owned {
+				owned = false
+				func() {
+					defer func() { _ = recover() }()
+					_ = anchor.Close()
+				}()
 			}
-			anchor.mounts = append(anchor.mounts, mount)
+			panic(recovered)
 		}
-	}
-	dir.mu.Unlock()
+	}()
+	anchor.identity, anchor.mounts, err = captureBrokerAnchor(dir)
 	if err == nil {
 		err = anchor.Validate()
 	}
 	if err != nil {
+		owned = false // One close attempt; its outcome may be uncertain.
 		return nil, errors.Join(fmt.Errorf("%w: %v", ErrBrokerAnchorUnavailable, err), anchor.Close())
 	}
+	owned = false // Ownership passes to the caller.
 	return anchor, nil
+}
+
+func captureBrokerAnchor(dir *Directory) (instanceIdentity, []string, error) {
+	dir.mu.Lock()
+	defer dir.mu.Unlock()
+	identity, err := directoryIdentity(dir.dirs[len(dir.dirs)-1])
+	if err != nil {
+		return instanceIdentity{}, nil, err
+	}
+	mounts := make([]string, 0, len(dir.dirs))
+	for _, part := range dir.dirs {
+		mount, err := mountIdentity(part)
+		if err != nil {
+			return instanceIdentity{}, nil, err
+		}
+		mounts = append(mounts, mount)
+	}
+	return identity, mounts, nil
 }
 
 // Validate rechecks the held chain, including detected path/mount replacement.
@@ -102,7 +125,7 @@ func (a *BrokerAnchor) Validate() error {
 			return ErrBrokerAnchorUnavailable
 		}
 		current := os.NewFile(uintptr(fd), "broker-anchor")
-		err = errors.Join(sameOpenedMount(held, current), current.Close())
+		err = compareBrokerMount(held, current)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrBrokerAnchorUnavailable, err)
 		}
@@ -112,6 +135,11 @@ func (a *BrokerAnchor) Validate() error {
 		return ErrBrokerAnchorUnavailable
 	}
 	return nil
+}
+
+func compareBrokerMount(held, current *os.File) (err error) {
+	defer func() { err = errors.Join(err, current.Close()) }()
+	return sameOpenedMount(held, current)
 }
 
 func brokerAnchorMode(uid, mode uint32, leaf bool) bool {
