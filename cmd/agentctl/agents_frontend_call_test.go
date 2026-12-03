@@ -318,22 +318,10 @@ func TestFrontendCallSignalCancelsOpenStdin(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFrontendCallCLIChild$")
 			cmd.Env = append(os.Environ(), "AC_FRONTEND_CALL_CHILD=1", "AGENT_COMMANDER_HOME="+dir, "AGENT_COMMANDER_SOCKET="+socket, "AGENT_COMMANDER_WORKER_ID=w", "AGENT_COMMANDER_TOKEN=token")
-			stdin, err := cmd.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer stdin.Close()
 			var output bytes.Buffer
 			cmd.Stdout = &output
 			cmd.Stderr = &output
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := io.WriteString(stdin, `{`); err != nil {
-				t.Fatal(err)
-			}
-			// Wait until the process is running its read path before signaling.
-			time.Sleep(200 * time.Millisecond)
+			startChildReadingStdin(t, ctx, cmd)
 			if err := cmd.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
