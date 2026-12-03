@@ -1,10 +1,12 @@
 package plugins
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 
+	"agentcommander/internal/contributions"
 	pluginapi "agentcommander/plugin-api"
 )
 
@@ -81,7 +83,7 @@ func TestOperationsSizeLimitAppliesToSystemContributions(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Programmatic system snapshots are not necessarily sourced from manifests.
-	// This limit is deliberately applied to their raw contribution values too.
+	// This limit is deliberately applied to their snapshot values too.
 	for _, tc := range []struct {
 		name  string
 		size  int
@@ -93,6 +95,54 @@ func TestOperationsSizeLimitAppliesToSystemContributions(t *testing.T) {
 			got, problems := Operations(snapshot)
 			if (len(got) == 1) != tc.valid || (len(problems["commander.agents"]) == 0) != tc.valid {
 				t.Fatalf("size=%d: got %+v problems %+v", tc.size, got, problems)
+			}
+		})
+	}
+}
+
+func TestOperationSnapshotSizeLimitAfterRegistryCompaction(t *testing.T) {
+	raw, err := os.ReadFile("../../plugin-api/examples/operation-entry/valid/delegate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := pluginapi.SchemaSource("operation-entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, system := range []bool{false, true} {
+		t.Run(map[bool]string{false: "third-party", true: "system"}[system], func(t *testing.T) {
+			registry := contributions.New()
+			if _, err := registry.Declare(contributions.Owner{ID: "commander.operations", Version: "1", System: true}, []contributions.Point{{ID: OperationPoint, Version: 1, Schema: schema}}); err != nil {
+				t.Fatal(err)
+			}
+			owner := contributions.Owner{ID: "commander.agents", Version: "1", System: system}
+			if !system {
+				owner.ID = "acme.work"
+			}
+			base := strings.Replace(string(raw), "commander.agents.delegate", owner.ID+".delegate", 1)
+			padded := base + strings.Repeat(" ", maxManifestBytes+1)
+			if _, err := registry.Put(owner, map[string][]json.RawMessage{OperationPoint: {json.RawMessage(padded)}}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := registry.Snapshot()
+			if len(snapshot.Contributions) != 1 || len(snapshot.Contributions[0].Value) >= maxManifestBytes {
+				t.Fatalf("unexpected compacted snapshot: %+v", snapshot)
+			}
+			got, problems := Operations(snapshot)
+			if len(got) != 1 || len(problems) != 0 {
+				t.Fatalf("compacted entry rejected: %+v %+v", got, problems)
+			}
+			oversized := strings.Replace(base, `"result_schema": {"type": "object"}`, `"result_schema": {"type": "object", "description":"`+strings.Repeat("x", maxManifestBytes)+`"}`, 1)
+			if _, err := registry.Put(owner, map[string][]json.RawMessage{OperationPoint: {json.RawMessage(oversized)}}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot = registry.Snapshot()
+			if len(snapshot.Contributions) != 1 || len(snapshot.Contributions[0].Value) <= maxManifestBytes {
+				t.Fatalf("oversized entry not published: %d", len(snapshot.Contributions))
+			}
+			got, problems = Operations(snapshot)
+			if len(got) != 0 || len(problems[owner.ID]) != 1 || !strings.Contains(problems[owner.ID][0], "oversized") {
+				t.Fatalf("oversized snapshot accepted: %+v %+v", got, problems)
 			}
 		})
 	}

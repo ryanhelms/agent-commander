@@ -117,6 +117,12 @@ these focused checks do not establish full parity.
 · [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
 · [Shared adapter](../internal/agentsoperations/delegate.go)
 
+The operation reader's JSON ambiguity and 64 KiB checks apply to the snapshot
+value it receives. Registry-sourced values are compacted first, and earlier
+steps may have decoded or re-encoded them. The check does not bound original
+registration input or prevent the registry publishing a value before the
+reader rejects it. Direct snapshot consumers must perform their own checks.
+
 The Agents delegation CLI derives its registered string flags from the same
 versioned descriptor contributed by Agents. Discovery inspects that parser,
 and the inventory records its option mappings and parser defaults. The service

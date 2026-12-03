@@ -56,9 +56,10 @@ func Operations(snapshot pluginapi.ContributionSnapshot) ([]OperationContributio
 		if c.Point != OperationPoint {
 			continue
 		}
-		// Snapshot values retain their original JSON members. Reject ambiguous
-		// or invalid Unicode before any decoder can collapse them. The bound
-		// matches the plugin manifest input limit and applies to system entries.
+		// Check the value supplied in this snapshot before this reader decodes
+		// it. Registry snapshots contain compacted JSON; other upstream steps
+		// may have decoded or re-encoded it already. The limit bounds this
+		// reader's input, including system entries, not registration ingress.
 		if len(c.Value) > maxManifestBytes || argumentdigest.ValidateNetworkObject(c.Value) != nil {
 			problems[c.Owner] = append(problems[c.Owner], fmt.Sprintf("%s entry: invalid or oversized operation JSON", OperationPoint))
 			continue

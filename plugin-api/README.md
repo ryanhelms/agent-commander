@@ -83,11 +83,14 @@ handler or authorize anyone. Third-party descriptions remain visible as
 metadata but have no executable operation binding yet; their scoped tools keep
 using the existing grant and host path. There is no external binding catalog.
 
-Operation contributions are checked before decoding for exact duplicate JSON
-member names, invalid UTF-8 or Unicode escapes, and the 64 KiB descriptor
-limit. This deliberately rejects oversized programmatic system contributions too;
-it is not evidence that those contributions were previously size-bounded. Distinct
-case-sensitive names are retained, including schema property
+The operation reader checks each snapshot value before its own decoding for
+exact duplicate JSON member names, invalid UTF-8 or Unicode escapes, and a
+64 KiB snapshot-value limit. Registry-sourced snapshot values are compacted;
+upstream steps can also decode or re-encode them. The check bounds reader input,
+including programmatic system entries, not original manifest or registration
+bytes. The registry may publish a contribution before this reader rejects it;
+direct snapshot consumers do not inherit its checks. Distinct case-sensitive
+names are retained, including schema property
 names. The generic validator does not resolve every possible case-distinct
 schema-keyword alias; feature-specific binding checks must fail closed on
 descriptor shapes they do not support.
