@@ -81,7 +81,7 @@ private actor Reads {
 
     // MARK: The mark
 
-    @Test func onlyALiveReplyChunkOfTheTwoTypesWithACursorIsMarked() throws {
+    @Test func onlyALiveSupportedReplyChunkWithACursorIsMarked() throws {
         func marked(_ message: AGUIMessage) -> ReplyAttachmentMark? {
             TranscriptEntry.entries(from: [message]).first?.replyAttachment
         }
@@ -90,8 +90,8 @@ private actor Reads {
         #expect(marked(try chunk(3, type: "resource"))?.content == .resource)
         #expect(marked(try chunk(3, type: "resource", turn: nil))?.turnID == nil)
 
-        #expect(marked(try chunk(3, type: "image")) == nil)
-        #expect(marked(try chunk(3, type: "audio")) == nil)
+        #expect(marked(try chunk(3, type: "image"))?.content == .image)
+        #expect(marked(try chunk(3, type: "audio"))?.content == .audio)
         #expect(marked(try chunk(3, type: "text")) == nil)
         #expect(marked(try chunk(3, type: "resource_link", cursor: "")) == nil)
         #expect(marked(try chunk(3, type: "resource_link", source: "provider")) == nil)
@@ -131,6 +131,45 @@ private actor Reads {
         #expect(bare == found)
     }
 
+    @Test func anEmbeddedBlobKeepsOnlyItsAddressTypeAndDecodedSize() throws {
+        let resource = try mark("resource")
+        let bytes = Data((0..<300).map { UInt8($0 % 256) })
+        let content = #"{"type":"resource","resource":{"uri":"file:///tmp/lease.pdf","mimeType":"application/pdf","blob":"\#(bytes.base64EncodedString())"}}"#
+        let exact = try page([observation(cursor: "c-3", content: content)]).observations
+        let expected = ReplyAttachment.Blob(uri: "file:///tmp/lease.pdf", mimeType: "application/pdf", size: 300)
+        #expect(ReplyAttachment.find(resource, in: exact) == .blob(expected))
+        #expect(expected.row.name == expected.uri && expected.row.sizeText == "300 bytes")
+        #expect(expected.row.caption() == "application/pdf")
+        for wrong in [observation(cursor: "c-4", content: content),
+                      observation(cursor: "c-3", content: content, params: "another-session"),
+                      observation(cursor: "c-3", content: content, turn: "another-turn")] {
+            let source = try page([wrong]).observations
+            #expect(ReplyAttachment.find(resource, in: source) == nil)
+        }
+    }
+
+    @Test func anUnusableBlobKeepsTheExistingFallback() throws {
+        let resource = try mark("resource")
+        let tooLarge = String(repeating: "A", count: ReplyAttachment.blobEncodedLimit + 4)
+        for value in ["", "invalid!", tooLarge] {
+            let content = #"{"type":"resource","resource":{"uri":"fixture://blob","blob":"\#(value)"}}"#
+            let source = try page([observation(cursor: "c-3", content: content)]).observations
+            #expect(ReplyAttachment.find(resource, in: source) == nil)
+        }
+        let missing = #"{"type":"resource","resource":{"uri":"fixture://blob"}}"#
+        let source = try page([observation(cursor: "c-3", content: missing)]).observations
+        #expect(ReplyAttachment.find(resource, in: source) == nil)
+    }
+
+    @Test @MainActor func anEmbeddedBlobHasNoOpenButtonEvenForAFileAddress() async throws {
+        let blob = ReplyAttachment.Blob(uri: "file:///tmp/lease.pdf", mimeType: "application/pdf", size: 300)
+        let row = ReplyLinkRow(link: blob.row, metrics: PrettyMetrics(.regular), embedded: true)
+        let tree = try await MultiplayerAX.nodes(of: row, width: 360)
+        #expect(tree.contains { $0.label == "Embedded resource" })
+        #expect(tree.contains { $0.label == blob.uri || $0.value == blob.uri })
+        #expect(!tree.contains { $0.role == "AXButton" || $0.role == "AXLink" })
+    }
+
     @Test func aLinkOfAnotherSchemeIsNotOpenable() {
         #expect(ReplyAttachment.Link(name: "plan", uri: "fixture://plan").openable == nil)
         #expect(ReplyAttachment.Link(name: "plan", uri: "javascript:alert(1)").openable == nil)
@@ -158,11 +197,84 @@ private actor Reads {
         #expect(try find([observation(cursor: "c-3", content: resourceContent)]) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent)], try mark("resource")) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent, type: "acp.source_omitted")]) == nil)
-        // A link with no name, and a resource that is a blob or has no text.
+        // A link with no name and a resource with invalid base64.
         #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource_link","uri":"https://example.com/x"}"#)]) == nil)
-        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"AAAA"}}"#)],
+        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"invalid!"}}"#)],
                          try mark("resource")) == nil)
         #expect(try find([], link) == nil)
+    }
+
+    @Test func imageUsesOnlyTheOriginalReplyRecordAndKeepsTheLeadAndTrailInPlace() throws {
+        let image = try mark("image")
+        let bytes = ResultImageTests.plum
+        let png = bytes.base64EncodedString()
+        let original = #"{"type":"image","mimeType":"image/png","data":"\#(png)"}"#
+        let records = try page([
+            observation(cursor: "c-2", content: original),
+            observation(cursor: "c-3", content: original)
+        ]).observations
+        let found = try #require(ReplyAttachment.find(image, in: records))
+        #expect(found == .image(ResultImages(images: [.init(format: .png, data: bytes)], unkept: [])))
+        #expect(ReplyAttachment.find(image, in: Array(records.prefix(1))) == nil)
+        #expect(ReplyAttachment.find(image, in: records + Array(records.suffix(1))) == nil)
+
+        let messages = try [prose(2, "There is a preview."), chunk(3, type: "image"), prose(4, "End of preview.")]
+        #expect(pretty(messages, read: [image: found]).map(\.id) == ["w:2", "w:3", "w:4"])
+        #expect(pretty(messages).map(\.id) == ["w:2", "w:3#group", "w:4"])
+    }
+
+    @Test func aJPEGRetainedByItsOriginalReplyChunkIsAvailableForPreview() throws {
+        let image = try mark("image")
+        let bytes = try ResultImageTests.jpeg()
+        let jpeg = bytes.base64EncodedString()
+        let content = #"{"type":"image","mimeType":"image/jpeg","data":"\#(jpeg)"}"#
+        let records = try page([observation(cursor: "c-3", content: content)]).observations
+        let expected = ResultImages(images: [.init(format: .jpeg, data: bytes)], unkept: [])
+        #expect(ReplyAttachment.find(image, in: records) == .image(expected))
+    }
+
+    @Test func aKnownRasterReplyUsesTheSameDecoderAsAToolResult() throws {
+        let image = try mark("image")
+        for (format, data) in try ResultImageTests.retainedRasterFixtures() {
+            let content = #"{"type":"image","mimeType":"\#(format.mediaType)","data":"\#(data.base64EncodedString())"}"#
+            let records = try page([observation(cursor: "c-3", content: content)]).observations
+            let expected = ResultImages(images: [.init(format: format, data: data)], unkept: [])
+            #expect(ReplyAttachment.find(image, in: records) == .image(expected))
+        }
+    }
+
+    @Test func unusableOriginalImageBytesKeepTheDeclaredFormatAndNeverUseAURL() throws {
+        let image = try mark("image")
+        for content in [
+            #"{"type":"image","mimeType":"image/gif","data":"","uri":"https://example.com/remote.gif"}"#,
+            #"{"type":"image","mimeType":"image/gif","data":"\#(ResultImageTests.plum.base64EncodedString())"}"#
+        ] {
+            let read = try page([observation(cursor: "c-3", content: content)]).observations
+            #expect(ReplyAttachment.find(image, in: read) == .image(ResultImages(images: [], unkept: [.gif])))
+        }
+    }
+
+    @Test func aWAVReplyUsesOnlyItsExactOriginalChunk() throws {
+        let mark = try mark("audio")
+        let wav = "UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQgAAAAAAAAAAAAAAA=="
+        let content = #"{"type":"audio","mimeType":"audio/wav","data":"\#(wav)"}"#
+        let clip = try #require(ResultAudio.Clip(base64: wav))
+        let source = try page([observation(cursor: "c-3", content: content)]).observations
+        let attachment = ReplyAttachment.audio(ResultAudio(parts: [.clip(clip)]))
+        #expect(ReplyAttachment.find(mark, in: source) == attachment)
+
+        let wrong = try page([observation(cursor: "c-3", content: content, params: "different-session")]).observations
+        #expect(ReplyAttachment.find(mark, in: wrong) == nil)
+        let messages = try [prose(2, "Here is the clip."), chunk(3, type: "audio"), prose(4, "End of clip.")]
+        #expect(pretty(messages, read: [mark: attachment]).map(\.id) == ["w:2", "w:3", "w:4"])
+        #expect(pretty(messages).map(\.id) == ["w:2", "w:3#group", "w:4"])
+    }
+
+    @Test func anUnkeptWAVReplyNeverUsesItsRemoteAddress() throws {
+        let mark = try mark("audio")
+        let content = #"{"type":"audio","mimeType":"audio/wav","data":"","uri":"https://example.com/chart.wav"}"#
+        let source = try page([observation(cursor: "c-3", content: content)]).observations
+        #expect(ReplyAttachment.find(mark, in: source) == .audio(ResultAudio(parts: [.unkept])))
     }
 
     // MARK: Order and fallback

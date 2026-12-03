@@ -175,13 +175,22 @@ enum HostPlatform: Equatable {
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
 struct QuestionChoice: Decodable, Identifiable, Hashable, Sendable {
+    enum Kind: String, Hashable, Sendable {
+        case allowOnce = "allow_once", allowAlways = "allow_always"
+        case rejectOnce = "reject_once", rejectAlways = "reject_always"
+    }
+
     let id: String
     let label: String
+    let kind: Kind?
 
-    init(id: String, label: String) {
+    init(id: String, label: String, kind: Kind? = nil) {
         self.id = id
         self.label = label
+        self.kind = kind
     }
+
+    init(from decoder: Decoder) throws { try self.init(projection: AGUIValue(from: decoder)) }
 }
 
 /// The exact call a `tool_approval` request approves (Go: `service.ToolCallApproval`). The digest
@@ -288,6 +297,9 @@ struct RequestPresentation: Identifiable, Equatable {
     /// open call. A request that names none marks a call only when it offers choices and exactly
     /// one call is open; see `PrettyRunStatus.awaitingToolID`.
     var awaitingApprovalToolID: String? = nil
+    /// SHA-256 of the plan this pending permission carried, as lowercase hex. Absent on older
+    /// services and when the permission supplied no complete, scoped plan.
+    var providerPlanDigest: String? = nil
     var details: PresentationDetails? = nil
 
     /// The question without the choice list the service appends for text surfaces, when that

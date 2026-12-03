@@ -262,6 +262,26 @@ private func model(_ service: ScriptedService, opened: Opened = Opened()) -> Eli
         #expect(model.needsYou.elicitations.inspection == nil)
     }
 
+    @Test func revealingTheInlineRequestsTracksTheExactFocusedWorker() throws {
+        let model = CommanderWindowServices()
+        let live = CockpitPresentationState()
+        let boundWorker = worker("w-bound", session: bound)
+        var revealed: [String] = []
+        live.bindWorkerActionAccessory(using: model.workspaceIntents)
+        let accessory = try #require(live.workerActionAccessory(
+            for: boundWorker, copy: { _ in }, reveal: { revealed.append(boundWorker.id) }))
+
+        #expect(accessory.inlineContent(21) == nil)
+        accessory.open()
+        #expect(revealed == [boundWorker.id])
+        #expect(accessory.inlineContent(21) != nil)
+        live.dismissWorkerActionAccessory(unlessFocused: boundWorker.id)
+        #expect(accessory.inlineContent(21) != nil)
+        live.dismissWorkerActionAccessory(unlessFocused: "w-other")
+        #expect(accessory.inlineContent(21) == nil)
+        #expect(model.needsYou.elicitations.inspection == nil)
+    }
+
     private func worker(_ id: String, session: NativeSession?, isCoordinator: Bool = false) -> WorkerPresentation {
         WorkerPresentation(id: id, shortID: id, name: id, client: .codex, host: "localhost", platform: .localMac,
                            location: "main", locationIsBranch: true, task: "work", output: "", error: nil,

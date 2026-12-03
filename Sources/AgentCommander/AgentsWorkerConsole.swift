@@ -19,7 +19,7 @@ import SwiftUI
 //                            CoordinatorConsole opens the same panel from its title-bar menu)
 //                         (+ FollowUpContextMenu and FollowUpContextChip in the focused follow-up's
 //                            PrettyComposer when the session accepts file links or snapshots)
-//                         (+ a worker action accessory and its presentation anchor)
+//                         (+ a worker action accessory and its focused request content)
 //                         (identityOnly: the title bar and the status line alone, for the parent
 //                            pinned over an opened group in a short pane)
 
@@ -119,7 +119,7 @@ struct WorkerTile: View {
                 // The message box: it queues while a turn runs, and Stop interrupts the turn.
                 PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
                                queued: worker.console.queuedMessages, send: sendInput, context: actions.followUpContext,
-                               removeQueued: actions.removeQueued, stop: actions.interrupt)
+                               removeQueued: actions.removeQueued, stop: actions.interrupt, suggestionWorker: worker)
             }
         }
         .clientConsoleSurface(worker.client, attention: isPending)
@@ -147,8 +147,6 @@ struct WorkerTile: View {
                 // The action list's own popover is on the button; the session panel is anchored
                 // beside it, so the two never share a presenter.
                 .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-                // The input-request panel has its own anchor beside the same button.
-                .background { actionAccessory?.presentation }
         }
     }
 
@@ -157,7 +155,10 @@ struct WorkerTile: View {
     @ViewBuilder private var well: some View {
         if let session = prettySession {
             // The tile's own Reply to request action routes the worker's request by exact ID.
-            PrettyACPConsole(worker: worker, session: session, density: .compact,
+            // An approval that names its tool call is also drawn read-only, with the same route.
+            PrettyACPConsole(worker: worker, session: session,
+                             linkedRequest: worker.request.flatMap { $0.toolCall == nil ? nil : $0 },
+                             openLinkedRequest: actions.openRequest, density: .compact,
                              stories: actions.openRequest.map { open in
                                  ActivityStoryContext.opens(worker.request.map { [$0] } ?? []) { _ in open() }
                              })
@@ -195,8 +196,10 @@ struct WorkerTile: View {
             }
             if let session = prettySession {
                 // An ACP-bound worker: the structured transcript only, with the request as a
-                // native form inside it.
-                PrettyACPConsole(worker: worker, session: session, reply: reply)
+                // native form inside it. It takes the room before the spacer does, as the plain
+                // console below, and shares that room between its transcript and its form.
+                PrettyACPConsole(worker: worker, session: session, reply: reply, requestAccessory: actionAccessory)
+                    .layoutPriority(1)
             } else {
                 ConsoleHost(worker: worker, density: .regular, horizontalInset: 21,
                             live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.console.claudeProgress != nil,
@@ -208,6 +211,11 @@ struct WorkerTile: View {
                     RequestPrompt(request: request, reply: reply, density: .focused, inset: 21)
                         .padding(.top, 8)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                // A bound worker whose session Pretty does not draw: the same area after its
+                // request, at its own height as the request above it.
+                if let inlineContent = actionAccessory?.inlineContent(21) {
+                    inlineContent.fixedSize(horizontal: false, vertical: true)
                 }
             }
             // Takes only the room left over. It never sets the transcript's or the request's size.

@@ -191,8 +191,8 @@ struct ResultRenderer: Equatable, Sendable {
         case .image:
             guard let data, let encoded = value[data]?.string else { return nil }
             let caption = title.flatMap { ContributedText.line(value[$0]?.string, limit: 128) }
-            guard let png = ResultImages.png(encoded) else { return .image(ResultImages(images: [], unkept: 1), caption: caption) }
-            return .image(ResultImages(images: [png], unkept: 0), caption: caption)
+            guard let png = ResultImages.png(encoded) else { return .image(ResultImages(images: [], unkept: [.png]), caption: caption) }
+            return .image(ResultImages(images: [.init(format: .png, data: png)], unkept: []), caption: caption)
         case .linkList:
             guard let rows = list(in: value), !rows.isEmpty, let title, let url else { return nil }
             var links: [Link] = []

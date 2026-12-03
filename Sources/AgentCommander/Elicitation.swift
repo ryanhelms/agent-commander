@@ -4,7 +4,8 @@ import SwiftUI
 
 // ELICITATION
 // Structured requests an ACP agent puts to the owner of a worker: a form to fill in, or a web
-// address to open. The owner answers each one from the worker's action list.
+// address to open. The owner opens them from the worker's action list and answers each one in the
+// focused worker's request area, directly after the request form.
 //
 //   Values          Elicitation                  GET  /v1/workers/{worker}/elicitations
 //                   ElicitationSchema            the typed fields of a form request
@@ -18,8 +19,8 @@ import SwiftUI
 //                   ElicitationLinkView          the full address with its host marked
 //                   ElicitationDecisionBar       accept, decline and cancel for one request
 //   Organisms       ElicitationCard              one request
-//                   ElicitationPanel             every request in the worker's scope
-//                   NeedsYouWindowSession       presents the panel beside the worker's actions
+//                   ElicitationRequestArea       every request in the worker's scope, inline in
+//                                                the focused worker's request area
 //
 // The model checks scope: a request is shown and answered only when the service names the open
 // worker and that worker's own bound provider session. Every reply names the worker and a request
@@ -911,6 +912,50 @@ extension ElicitationModel {
     }
 }
 
+// MARK: - Component values
+
+/// What one worker console needs to offer its requests: the action, and on the focused worker,
+/// which draws them inline, the panel's values and intents.
+struct ElicitationAccess {
+    struct Panel {
+        let isPresented: Binding<Bool>
+        /// This worker's reading. Nil until it starts.
+        let inspection: ElicitationInspection?
+        let refresh: () -> Void
+        let edit: (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
+        let reply: (_ elicitationID: String, _ action: ElicitationAction) -> Void
+        let open: (_ elicitationID: String) -> Void
+        let copy: (String) -> Void
+    }
+
+    let workerID: String
+    let workerName: String
+    let client: AgentClient
+    let session: NativeSession
+    let open: () -> Void
+    var panel: Panel? = nil
+    /// Why the owner cannot answer now. The requests stay readable, their drafts are kept, and
+    /// Submit, Accept, Decline and Cancel are disabled with this one line. Nil answers as usual.
+    var unavailable: String? = nil
+
+    /// Why a worker's requests cannot be answered now, in the order the cause is fixed: the
+    /// service, the worker's host, then its agent. Nil when nothing stands in the way. The service
+    /// still checks ownership and scope on every reply.
+    static func unavailableReason(isOnline: Bool, isDisconnected: Bool, agentAllowsControl: Bool) -> String? {
+        if !isOnline { return "Commander is not connected to the service. Answer when it reconnects." }
+        if isDisconnected { return "This worker's host is disconnected. Answer when it reconnects." }
+        if !agentAllowsControl { return "This worker's agent is not running. Answer when it is back." }
+        return nil
+    }
+
+    /// The worker whose requests stay open after the focused worker changes: the open one only
+    /// while it is still the focused worker. Otherwise nil, so its reading stops out of view.
+    static func keptOpen(_ open: String?, focused: String?) -> String? {
+        guard let open, open == focused else { return nil }
+        return open
+    }
+}
+
 // MARK: - Molecules
 
 /// One typed form field: its title, whether it is required, its format or bounds, the native
@@ -1152,30 +1197,33 @@ struct ElicitationLinkView: View {
     }
 }
 
-/// The owner's three decisions on one pending request. Accept is the prominent action and is
+/// The owner's three decisions on one pending request, in the request form's buttons
+/// (`PrettyFormButtonStyle`): Submit or Accept primary, then Decline and Cancel. Accept is
 /// disabled with its reason when the request cannot be answered here; decline and cancel stay.
 struct ElicitationDecisionBar: View {
     let mode: Elicitation.Mode
     let acceptUnavailable: String?
     let replying: ElicitationAction?
+    /// Why no decision can be sent now. Every decision is disabled; the area that holds the card
+    /// says why once.
+    var unavailable: String? = nil
     let decide: (ElicitationAction) -> Void
 
     var body: some View {
-        let busy = replying != nil
+        let busy = replying != nil || unavailable != nil
+        let metrics = PrettyMetrics(.regular)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                Button { decide(.accept) } label: {
-                    Label(mode == .form ? "Submit" : "Accept", systemImage: "checkmark")
-                }
-                .buttonStyle(CapsuleButtonStyle(prominent: true, height: 28))
-                .disabled(busy || acceptUnavailable != nil)
-                .help(acceptUnavailable ?? acceptHelp)
+                Button(mode == .form ? "Submit" : "Accept") { decide(.accept) }
+                    .buttonStyle(PrettyFormButtonStyle(isPrimary: true, metrics: metrics))
+                    .disabled(busy || acceptUnavailable != nil)
+                    .help(acceptUnavailable ?? acceptHelp)
                 Button("Decline") { decide(.decline) }
-                    .buttonStyle(CapsuleButtonStyle(height: 28))
+                    .buttonStyle(PrettyFormButtonStyle(metrics: metrics))
                     .disabled(busy)
                     .help("Tell the agent you will not answer this request")
                 Button("Cancel") { decide(.cancel) }
-                    .buttonStyle(TermButtonStyle(ink: Term.text, size: 11))
+                    .buttonStyle(PrettyFormButtonStyle(metrics: metrics))
                     .disabled(busy)
                     .help("Dismiss the request without answering it")
                     .accessibilityLabel("Cancel the request")
@@ -1203,8 +1251,9 @@ struct ElicitationDecisionBar: View {
 
 // MARK: - Organisms
 
-/// One request: its kind and status, the agent's message, the form or the address, and the
-/// owner's decision. Opening an address always asks for confirmation first.
+/// One request, in the request form's block (`PrettyRequestForm`): who asks and the status, the
+/// agent's message as prose, the form or the address, and the owner's decision. Opening an
+/// address always asks for confirmation first.
 struct ElicitationCard: View {
     let item: Elicitation
     let draft: ElicitationDraft
@@ -1215,19 +1264,28 @@ struct ElicitationCard: View {
     let decide: (ElicitationAction) -> Void
     let open: () -> Void
     let copy: (String) -> Void
+    /// The worker whose agent asks. Nil names the request by its kind alone.
+    var asker: String? = nil
+    /// Why the owner cannot answer now (`ElicitationAccess.unavailable`). The fields and the
+    /// decisions are disabled; the draft, the address and its copy stay.
+    var unavailable: String? = nil
 
     @State private var confirmingOpen = false
 
     var body: some View {
         let schema = item.schema
+        let metrics = PrettyMetrics(.regular)
+        let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Kicker(text: kindTitle)
+                Text(verbatim: askerTitle)
+                    .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 StatusLabel(text: item.status.label, tone: item.status.tone, symbol: statusSymbol)
             }
             if !item.message.isEmpty {
-                Text(verbatim: item.message).font(TypeRole.body).foregroundStyle(Palette.foreground)
+                Text(verbatim: item.message).font(metrics.body).foregroundStyle(Palette.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -1250,18 +1308,17 @@ struct ElicitationCard: View {
             }
             if item.status == .pending {
                 ElicitationDecisionBar(mode: item.mode, acceptUnavailable: acceptUnavailable(schema),
-                                       replying: replying, decide: decide)
+                                       replying: replying, unavailable: unavailable, decide: decide)
             } else if let statement {
                 caption(statement, tone: item.status.tone)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+        .background(Palette.well, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
-                .strokeBorder(item.status == .pending ? AnyShapeStyle(Palette.attention.opacity(0.55))
-                                                      : AnyShapeStyle(.inkEdge), lineWidth: 1)
+            shape.strokeBorder(item.status == .pending ? AnyShapeStyle(Palette.attention.opacity(0.45))
+                                                       : AnyShapeStyle(.inkEdge), lineWidth: 1)
         }
         .alert("Open this address in your browser?", isPresented: $confirmingOpen) {
             Button("Open in Browser", action: open)
@@ -1279,6 +1336,15 @@ struct ElicitationCard: View {
         case .url: "Link request"
         case .other: "Request"
         }
+    }
+
+    /// Who asks, in the request form's words. Without a name, the kind alone. The kind stays in
+    /// the card's accessibility label.
+    private var askerTitle: String { Self.askerTitle(asker: asker, kind: kindTitle) }
+
+    static func askerTitle(asker: String?, kind: String) -> String {
+        guard let asker, !asker.isEmpty else { return kind }
+        return "\(asker) asks"
     }
 
     private var statusSymbol: String {
@@ -1333,7 +1399,8 @@ struct ElicitationCard: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(schema.fields) { field in
                         ElicitationFieldControl(field: field, value: draft.values[field.name],
-                                                problem: problems[field.name], isEnabled: replying == nil) { value in
+                                                problem: problems[field.name],
+                                                isEnabled: replying == nil && unavailable == nil) { value in
                             edit(field.name, value)
                         }
                     }
@@ -1349,33 +1416,48 @@ struct ElicitationCard: View {
     }
 }
 
-/// Every request the open worker's agent has put to its owner, in the service's order. Loading,
-/// none waiting, a failed read and a stale refresh are each stated in words.
-struct ElicitationPanel: View {
-    struct Controls {
-        let isPresented: Binding<Bool>
-        /// This worker's reading. Nil until it starts.
-        let inspection: ElicitationInspection?
-        let refresh: () -> Void
-        let edit: (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
-        let reply: (_ elicitationID: String, _ action: ElicitationAction) -> Void
-        let open: (_ elicitationID: String) -> Void
-        let copy: (String) -> Void
-    }
-
-    let workerName: String
-    let client: AgentClient
-    let session: NativeSession
-    let panel: Controls
+/// Every request the open worker's agent has put to its owner, in the service's order, inline in
+/// the focused worker's request area directly after the request form. It is drawn only while the
+/// owner has opened it from the worker's actions, which is also the only time the model reads.
+/// Loading, none waiting, a failed read and a stale refresh are each stated in words. It sits
+/// outside the transcript's scroll view and sets no keyboard focus, so the transcript keeps its
+/// line and its follow rule.
+///
+/// Its heights are maxima, as the request form's are. A tall list scrolls inside the area. On a
+/// short surface the list shrinks towards `minHeight`, and its parent decides what happens below
+/// that: the Pretty console places the area in the request form's viewport
+/// (`PrettyFormViewport`), so the form and the area share one fit and one scroll.
+struct ElicitationRequestArea: View {
+    let access: ElicitationAccess
+    let panel: ElicitationAccess.Panel
+    var inset: CGFloat = 21
 
     private var inspection: ElicitationInspection? { panel.inspection }
+    private var workerName: String { access.workerName }
+
+    /// Tallest the requests grow before they scroll inside the area: the request form's choice
+    /// limit at regular density, so a long form never takes the transcript's room.
+    static let maxHeight = PrettyRequestLayout(.regular).choicesHeight
+    /// The least the requests keep on a short surface: the request form's choice floor.
+    static let minHeight = PrettyRequestLayout(.regular).choicesFloor
+
+    /// The panel the focused worker draws inline: its own, while it is open. Nil otherwise, and
+    /// nil when the reading handed over is another worker's.
+    static func shown(_ access: ElicitationAccess?) -> ElicitationAccess.Panel? {
+        guard let access, let panel = access.panel, panel.isPresented.wrappedValue else { return nil }
+        if let inspection = panel.inspection, inspection.workerID != access.workerID { return nil }
+        return panel
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             header
-            Hairline()
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 12) {
+            PrettyBoundedScroll(maxHeight: Self.maxHeight, minHeight: Self.minHeight) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let unavailable = access.unavailable {
+                        Text(verbatim: unavailable).font(TypeRole.caption).foregroundStyle(Palette.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let notes = inspection?.notes, !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(notes) { note in
@@ -1386,51 +1468,46 @@ struct ElicitationPanel: View {
                     }
                     content
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // A fixed size, like the Source Inspector panel. A popover cannot read a scroll view's
-        // content height, so without one it collapses the scroll view to its minimum and clips
-        // the form. The cards scroll inside this frame. Loading, empty and URL states sit at the top.
-        .frame(width: 460, height: 520, alignment: .top)
+        .padding(.horizontal, inset).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Input requests, \(workerName)")
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                AgentAvatar(client: client, size: 18)
-                Text(workerName).font(TypeRole.sectionTitle).foregroundStyle(Palette.foreground)
-                    .lineLimit(1).truncationMode(.tail)
-                Kicker(text: "Input requests")
-                Spacer(minLength: 8)
-                if inspection?.isRefreshing == true || inspection?.phase == .loading {
-                    ProgressView().controlSize(.mini)
-                        .accessibilityLabel("Reading this worker's requests")
-                } else {
-                    SymbolButton(symbol: "arrow.clockwise", label: "Read the requests again", size: 10) {
-                        panel.refresh()
-                    }
-                    .foregroundStyle(.inkSecondary)
-                    .disabled(inspection?.scope == nil)
-                }
-                SymbolButton(symbol: "xmark", label: "Close input requests", size: 10) {
-                    panel.isPresented.wrappedValue = false
-                }
-                .foregroundStyle(.inkSecondary)
-                .keyboardShortcut(.cancelAction)
-            }
+        // The focused console already names the worker, so the area names only what it holds and
+        // the one session it reads.
+        let metrics = PrettyMetrics(.regular)
+        let session = access.session
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Input requests").font(.system(size: metrics.detailSize, weight: .semibold))
+                .foregroundStyle(Palette.foreground)
+                .lineLimit(1).fixedSize()
             Text(verbatim: ((session.harnessInstance.isEmpty ? [] : [session.harnessInstance])
                             + ["session " + session.sessionID]).joined(separator: " · "))
-                .font(TypeRole.monoID).foregroundStyle(.inkSecondary)
+                .font(TypeRole.monoMeta).foregroundStyle(.inkSecondary)
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
                 .help("Only requests from this worker's own session are shown")
+            Spacer(minLength: 8)
+            if inspection?.isRefreshing == true || inspection?.phase == .loading {
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Reading this worker's requests")
+            } else {
+                SymbolButton(symbol: "arrow.clockwise", label: "Read the requests again", size: 10) {
+                    panel.refresh()
+                }
+                .foregroundStyle(.inkSecondary)
+                .disabled(inspection?.scope == nil)
+            }
+            // No Escape shortcut: inline, Escape stays with the focused console.
+            SymbolButton(symbol: "xmark", label: "Close input requests", size: 10) {
+                panel.isPresented.wrappedValue = false
+            }
+            .foregroundStyle(.inkSecondary)
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
     }
 
     @ViewBuilder private var content: some View {
@@ -1463,7 +1540,7 @@ struct ElicitationPanel: View {
         if inspection.items.isEmpty {
             Text("○ no requests from \(workerName.lowercased()) are waiting")
                 .font(Term.font(11.5)).foregroundStyle(.inkTermDim)
-                .padding(.vertical, 6)
+                .padding(.vertical, 2)
         } else {
             ForEach(inspection.items) { item in
                 ElicitationCard(item: item, draft: inspection.draft(for: item.id),
@@ -1473,7 +1550,11 @@ struct ElicitationPanel: View {
                                 edit: { field, value in panel.edit(item.id, field, value) },
                                 decide: { action in panel.reply(item.id, action) },
                                 open: { panel.open(item.id) },
-                                copy: panel.copy)
+                                copy: panel.copy,
+                                asker: workerName,
+                                unavailable: access.unavailable)
+                    // Each card's own state (the open confirmation) is its request's.
+                    .id(item.id)
             }
         }
         if inspection.outOfScope > 0 {

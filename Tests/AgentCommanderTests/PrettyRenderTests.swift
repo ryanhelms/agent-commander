@@ -384,4 +384,20 @@ private struct PrettySwapHost: View {
         }
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("pretty-pip-console.png").path))
     }
+
+    /// A table in a narrow pane reports the height of its wrapped cells, so the block after it
+    /// starts below its last row instead of covering it (the 32% coordinator pane).
+    @Test func aNarrowTableCountsItsWrappedCellsInItsHeight() {
+        _ = NSApplication.shared
+        let metrics = PrettyMetrics(.regular)
+        let rows: [[AttributedString]] = [["Phase", "Retry", "Evidence"],
+                                          ["Before first chunk", "Safe for idempotent calls", "lease test"],
+                                          ["After first chunk", "Ambiguous", "no test yet"]]
+        func height(_ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: PrettyTable(rows: rows, hasHeader: true, metrics: metrics).frame(width: width))
+                .fittingSize.height
+        }
+        let wide = height(2000), narrow = height(240)
+        #expect(narrow - wide >= metrics.bodySize, "narrow \(narrow), wide \(wide)")
+    }
 }

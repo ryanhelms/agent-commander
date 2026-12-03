@@ -229,10 +229,14 @@ import Testing
         let wide = #"{"rows":[{"name":"a","b":1,"c":2,"d":3,"e":4,"note":"x"},{"name":"b","b":1,"c":2,"d":3,"e":4,"note":""#
             + Self.kept + Self.mark + #""}]}"#
         #expect(Self.open(Self.record(wide, shortened: ["result": ["/rows/1/note"]])).notice == .valuesShortened)
-        // So does a renderer that draws its own properties without tags.
-        let roster = #"{"status":"running","workers":[{"name":"a","state":"working","result":""# + Self.kept + Self.mark + #""}]}"#
+        // A visible roster cell marks its own shortened result. A field in a closed worker card
+        // still needs the notice outside the table.
+        let roster = #"{"status":"running","workers":[{"id":"w-a","name":"a","state":"working","result":""# + Self.kept + Self.mark + #""}]}"#
         let run = Self.open(Self.record(roster, shortened: ["result": ["/workers/0/result"]]))
-        #expect(run.selection.shape == .runRoster && run.notice == .valuesShortened)
+        #expect(run.selection.shape == .runRoster && run.notice == .none)
+        let closedCard = roster.replacingOccurrences(of: #""result":"#, with: #""task":"#)
+        let withClosedCard = Self.open(Self.record(closedCard, shortened: ["result": ["/workers/0/task"]]))
+        #expect(withClosedCard.selection.shape == .runRoster && withClosedCard.notice == .valuesShortened)
     }
 
     @Test func pathsFollowTheDataThroughNestingAndWrappers() throws {

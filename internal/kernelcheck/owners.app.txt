@@ -117,6 +117,7 @@ Sources/AgentCommander/Teams*.swift                 teams
 Sources/AgentCommander/MultiplayerTeams*.swift      teams
 Sources/AgentCommander/Network*.swift               network
 Sources/AgentCommander/Multiplayer*.swift           network  # the tray and the relay session
+Sources/AgentCommander/ACPChildActivity.swift       agents
 Sources/AgentCommander/Activity*.swift              agents
 Sources/AgentCommander/AGUI*.swift                  agents
 Sources/AgentCommander/Agents*.swift                agents   # Agents stores, models, intents and contributions

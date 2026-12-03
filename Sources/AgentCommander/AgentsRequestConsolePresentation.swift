@@ -26,4 +26,15 @@ extension RequestPresentation {
     var console: RequestConsolePresentation {
         details?.value(as: RequestConsolePresentation.self) ?? RequestConsolePresentation()
     }
+
+    /// The call the permission named by exact ID, kept in the console details. The exact-plan
+    /// decision (`PrettyPlanDecision.resolve`) reads it from the request it verifies.
+    var exactApprovalToolID: String? {
+        get { console.exactApprovalToolID }
+        set {
+            var console = console
+            console.exactApprovalToolID = newValue
+            details = console.details
+        }
+    }
 }

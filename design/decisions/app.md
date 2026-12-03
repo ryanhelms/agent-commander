@@ -4,6 +4,22 @@ This chapter is part of the [canonical pattern decision record](../PATTERN-DECIS
 
 Follow the [shared pattern rules](../../.codex/rules/DESIGN-PATTERNS.md) when adding or changing a decision. The app owns its [kernel owner map](../../internal/kernelcheck/owners.app.txt) and [allow-list](../../internal/kernelcheck/allowlist.app.txt). The service owns the generated Swift exemption.
 
+## Pretty worker roster details
+
+A worker row opens a card from the same result, keyed by its exact worker ID. A unique complete ID enables the button, even when another worker shares its name. The card shows the related parent when the result identifies it, and applies the transcript’s masking and truncation rules.
+
+## ACP child activity in Pretty
+
+Pretty groups typed child updates by the service’s opaque child identifier and displays the latest stated activity. Only a running state observed live spins. A declined child permission appears as a separate Blocked line at its own event and leaves the child’s state as reported. The row displays no child identifier or child transcript.
+
+## Pretty provider failures and hooks
+
+Pretty shows model failures and hook messages when the service marks their exact type on a system message. A model failure shows the bounded reason and stays visible. Routine hook messages can fold into nearby activity. Hook errors and blocks stay visible. The transcript’s masking setting applies to the provider text in both the displayed and accessible rows.
+
+## Pretty prompt suggestions
+
+The focused worker’s composer offers suggestions from the latest live update. Its source record must match the worker’s bound ACP session, cursor, turn and reported count. A newer update replaces the previous prompts. A zero count or a newer update without readable source clears the chips. Selecting a chip fills the empty draft and focuses the editor. Sending remains a separate action and an accepted send retires that update. The composer keeps drafts and attachments the developer has already entered.
+
 ## Phase 5 owner service client
 
 The Swift generator reads the service route catalog and emits typed descriptors for routes declared for the owner. The shared client uses each descriptor's HTTP method and encoded path with the existing socket selection, cancellation, status and idempotency handling. Feature owners keep request bodies, response decoding, optional query values and compatibility decisions. Owner event feeds use those same descriptors and the existing stream reader. Each feature keeps its own reconnect policy. The address transport retains direct-stream coverage. The declarative MQTT plugin owns its bridge connection. [Route generator](../../plugin-api/gen/service_routes.go) · [Owner client](../../Sources/AgentCommander/ServiceClient.swift) · [Route tests](../../Tests/AgentCommanderTests/ServiceRoutesTests.swift) · [Reconnect tests](../../Tests/AgentCommanderTests/ServiceEventStreamReconnectTests.swift)
@@ -58,6 +74,16 @@ The cockpit window keeps one session registry for its lifetime. Each system plug
 The Harnesses session supplies its navigation tally and projects its sign-in alerts into typed Needs You rows and review details. The inbox passes its clock to Harnesses for the waiting time and retains control of ordering and review. Harnesses shows empty counts until the session has data. The composition root resolves a sign-in inbox item to the Harnesses sign-in place and preserves its exact harness ID for opening the inspector or taking the sign-in action. [Composition root](../../Sources/AgentCommander/SystemPluginList.swift) · [Harnesses tests](../../Tests/AgentCommanderTests/HarnessesTests.swift)
 
 The Agents session owns selected-run restoration and the active run or project link lookup. It reuses the existing `selectedRun` preference and cancels lookup on a newer link or window close. A service generation change drops the previous catalog response so the lookup can continue against the selected host. Inbox polling remains owner-local and visibility-scoped. Scene and toolbar extraction, overlay focus, and visual wall changes follow in their own items.
+
+## Pretty request choices and stopped sessions
+
+Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
+
+When every offered choice has a known ACP permission kind, the display and keyboard use the order Allow once, Allow always, Reject once, Reject always. The first Allow once is primary. A partly untyped list keeps the provider’s order. An offered always option explains that it applies to subsequent choices of the same kind. Every button retains the provider’s label and exact reply ID.
+
+A pending ACP plan's decision labels come from the existing reply form after a direct check of the displayed live tool, the bound worker and session, the plan digest on the exact pending question, and two unique once-only choices. The plan text comes from the complete owner-scoped record. The provider's choice IDs remain the arguments of the existing reply action, which checks its authority when sending. Unknown or absent metadata leaves the ordinary controls in place. [Plan decision](../../Sources/AgentCommander/PrettyRecords.swift) · [Plan decision tests](../../Tests/AgentCommanderTests/FocusedPrettyConsoleTests.swift)
+
+The Pretty host can use the same owner-only, worker-scoped detail read to show a stopped ACP session's last retained stop reason when its full transcript is empty. The service binds a worker to one native session and keeps that binding on reattach. A direct lookup uses the unique latest positioned turn-end record and displays only its recognized provider reason. Normal placement still depends on transcript events. [Pretty host](../../Sources/AgentCommander/ConsoleDisplay.swift) · [Console tests](../../Tests/AgentCommanderTests/ConsoleViewTests.swift)
 
 ## Phase 5 scene and surface composition
 
@@ -309,9 +335,12 @@ The page builder reads the window's existing focus and draft bindings. A reply p
 
 The implemented flow is in [NeedsYouWindowSession.swift](../../Sources/AgentCommander/NeedsYouWindowSession.swift) and [SystemPluginList.swift](../../Sources/AgentCommander/SystemPluginList.swift). [NeedsYouReviewTests](../../Tests/AgentCommanderTests/NeedsYouReviewTests.swift) exercises cold and warm routes, connection grace, and the shared draft through refusal and acceptance. [ShellLiveTests](../../Tests/AgentCommanderTests/ShellLiveTests.swift) covers inbox projection, and [NeedsYouReviewFocusTests](../../Tests/AgentCommanderTests/NeedsYouReviewFocusTests.swift) covers keyboard return.
 
-The Needs You window session supplies the Input requests command and popover through the worker tile's action accessory. The tile places the command in both menu variants and anchors the panel beside the action button. Needs You opens the panel after the menu dismisses and stops its inspection when it closes or the run changes. The same store resolves the worker's bound session, polls while open, and handles decisions. [ElicitationTests](../../Tests/AgentCommanderTests/ElicitationTests.swift) covers session filtering, drafts, refusals and replies that finish after the panel closes.
+The Needs You window session supplies the Input requests command in both worker menus and the content for the focused worker's request area. The tile reveals the selected worker and places the content inside Pretty's request viewport. Needs You starts the scoped read after the menu dismisses and stops it when the focused worker or run changes. The same store resolves the worker's bound session, polls while open, and handles decisions. `ElicitationTests` and `ElicitationInlineTests` cover session filtering, drafts, refusals, and the inline surface lifecycle.
 
 Needs You supplies the write approval's call card to the Attention drawer and the PiP the same way, as a value in a slot (item 6.5, implemented). The reply context every reply surface already takes has an optional detail slot. Needs You fills it where it builds the drawer and both PiP stacks ([NeedsYouOverlays.swift](../../Sources/AgentCommander/NeedsYouOverlays.swift), [FloatingAttentionPanel.swift](../../Sources/AgentCommander/FloatingAttentionPanel.swift)) with `NeedsYouToolCallCard.slot`. A surface draws what the slot returns in place of the request's text and above the unchanged reply; an empty slot, or nil for a request, draws the text. The kernel's surfaces name no Needs You type, and the slot is read-only, so reply routing, focus and drafts are untouched. A direct reference from the drawer to the card was rejected because it gives the kernel a feature's type. The plugin's labels are put on the service's choices by the shared request model (`QuestionToolCall.labelled`), since every answering surface, in and out of Needs You, reads the same choices. [`PluginPlatformAppTests`](../../Tests/AgentCommanderTests/PluginPlatformAppTests.swift) covers the labels, the decoder's fallbacks and the slot.
+
+The Pretty request form reads the same slot from its reply context. A supplied card takes the place of the request's text inside the form's bounded evidence region. With an empty slot, as on the focused worker, the form fills that region with the request's own call or text. The choice list keeps the service's choices for its order, primary button, keyboard movement and reply IDs, and shows the plugin's label for the same ID. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift)
+
 ## Phase 5 Harnesses console restrictions
 
 Harnesses interprets the worker's provider availability and projects a console restriction with its display text, notices, and reserved-input cue. The shared console renders that projection, keeps Stop and source inspection available, and uses one ordinary input gate. This keeps a held lease distinct from usable input while the service checks the previous session. [Projection](../../Sources/AgentCommander/ProviderAvailability.swift) · [Console](../../Sources/AgentCommander/Organisms.swift) · [Control and display tests](../../Tests/AgentCommanderTests/ProviderAvailabilityTests.swift)

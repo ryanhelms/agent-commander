@@ -24,6 +24,103 @@ private func request(question: String, choices: [QuestionChoice]) -> RequestPres
     #expect(projected == decoded)
 }
 
+@Test func questionDecodesPlanDigestAndKeepsExactChoicesAcrossServiceVersions() throws {
+    let json = #"""
+    {"id":"q-1","worker_id":"w-1","question":"Q","status":"pending","answer":"",
+     "provider_tool_call_id":"call","provider_plan_digest":"digest",
+     "choices":[{"id":"opaque-a","label":"Yes, please","kind":"allow_once"},
+                {"id":"opaque-b","label":"No, thanks","kind":"reject_once"},
+                {"id":"opaque-c","label":"Later requests","kind":"allow_always"},
+                {"id":"opaque-d","label":"Never","kind":"reject_always"},
+                {"id":"opaque-e","label":"Provider label","kind":"vendor_choice"},
+                {"id":"opaque-f","label":"Legacy label"}]}
+    """#
+    let decoded = try JSONDecoder().decode(Question.self, from: Data(json.utf8))
+    #expect(decoded == (try Question(projection: AGUIValue(json: json))))
+    #expect(decoded.providerPlanDigest == "digest")
+    #expect(decoded.choices?.map(\.kind) == [.allowOnce, .rejectOnce, .allowAlways, .rejectAlways, nil, nil])
+    #expect(decoded.choices?.first == QuestionChoice(id: "opaque-a", label: "Yes, please", kind: .allowOnce))
+}
+
+private struct PendingPlanFixture {
+    let session = NativeSession(harnessInstance: "claude-acp", sessionID: "session-1")
+    let toolID = "w-1:call"
+    let allow = QuestionChoice(id: "option-a", label: "Proceed with the proposed work", kind: .allowOnce)
+    let reject = QuestionChoice(id: "option-b", label: "Let me keep planning", kind: .rejectOnce)
+    let always = QuestionChoice(id: "option-c", label: "Remember this decision", kind: .allowAlways)
+    let text = "  # Plan\n\nCafé\n"
+
+    var permission: RequestPresentation {
+        var permission = request(question: "Review plan", choices: [reject, always, allow])
+        permission.exactApprovalToolID = toolID
+        permission.awaitingApprovalToolID = toolID
+        permission.workerSession = session
+        permission.providerPlanDigest = "db07a5489b75ffb5b8d7e7bd5aee33481aa67f09846a829cdbf8e2bf5ae757f4"
+        return permission
+    }
+
+    func entry(source: String = "live", cursor: String = "permission-1", name: String = "ExitPlanMode") throws -> TranscriptEntry {
+        let message = try AGUIMessage(fields: [
+            "id": "w-1:7", "role": "assistant",
+            "metadata": ["acp": ["source": .string(source), "kind": "acp.permission_request", "cursor": .string(cursor)]],
+            "toolCalls": [["id": .string(toolID), "type": "function", "function": ["name": .string(name), "arguments": ""]]],
+        ])
+        return try #require(TranscriptEntry.entries(from: [message]).first)
+    }
+
+    func stored(text: String? = nil, truncated: Bool = false) throws -> ToolDetailRecord {
+        let input = try String(decoding: JSONEncoder().encode(["plan": text ?? self.text]), as: UTF8.self)
+        return ToolDetailRecord(key: "call", kind: "tool", name: "ExitPlanMode",
+                                input: input, truncated: truncated ? ["input"] : nil)
+    }
+
+    func resolve(permission: RequestPresentation? = nil, call: TranscriptEntry,
+                 stored: ToolDetailRecord?, displayedToolID: String? = "w-1:call") -> PrettyPlanDecision? {
+        PrettyPlanDecision.resolve(request: permission ?? self.permission, workerID: "w-1", session: session,
+                                   displayedToolID: displayedToolID, entries: [call], summary: { _ in nil }, record: { _ in stored })
+    }
+}
+
+@MainActor @Test func exactLivePlanUsesOnlyItsOnceOptionsThroughTheOriginalChoiceIDs() throws {
+    let fixture = PendingPlanFixture()
+    let decision = try #require(try fixture.resolve(call: fixture.entry(), stored: fixture.stored()))
+    #expect(decision.action(for: fixture.allow.id, requestID: fixture.permission.id) == .approve)
+    #expect(decision.action(for: fixture.reject.id, requestID: fixture.permission.id) == .reject)
+    #expect(decision.action(for: fixture.always.id, requestID: fixture.permission.id) == nil)
+    #expect(decision.action(for: fixture.allow.id, requestID: "q-different") == nil)
+    #expect(RequestChoiceButtons.answer(for: fixture.allow) == "option-a")
+    #expect(RequestChoiceButtons.answer(for: fixture.reject) == "option-b")
+}
+
+@Test func planDecisionRejectsStaleTruncatedReplayAndAmbiguousEvidence() throws {
+    let fixture = PendingPlanFixture()
+    let call = try fixture.entry()
+    let stored = try fixture.stored()
+    #expect(try fixture.resolve(call: call, stored: fixture.stored(text: "# Earlier plan")) == nil)
+    #expect(try fixture.resolve(call: call, stored: fixture.stored(text: fixture.text.trimmingCharacters(in: .whitespacesAndNewlines))) == nil)
+    #expect(try fixture.resolve(call: call, stored: fixture.stored(truncated: true)) == nil)
+    #expect(fixture.resolve(call: call, stored: nil) == nil)
+    #expect(try fixture.resolve(call: fixture.entry(source: "history"), stored: stored) == nil)
+    #expect(try fixture.resolve(call: fixture.entry(cursor: ""), stored: stored) == nil)
+    #expect(try fixture.resolve(call: fixture.entry(name: "Approve Plan"), stored: stored) == nil)
+    #expect(fixture.resolve(call: call, stored: stored, displayedToolID: "w-1:other") == nil)
+    #expect(fixture.resolve(call: call, stored: stored, displayedToolID: nil) == nil)
+
+    var mismatched = fixture.permission
+    mismatched.providerPlanDigest = nil
+    #expect(fixture.resolve(permission: mismatched, call: call, stored: stored) == nil)
+    mismatched = fixture.permission
+    mismatched.workerSession = NativeSession(harnessInstance: fixture.session.harnessInstance, sessionID: "other-session")
+    #expect(fixture.resolve(permission: mismatched, call: call, stored: stored) == nil)
+    mismatched = fixture.permission
+    mismatched.choices = [fixture.always, fixture.reject]
+    #expect(fixture.resolve(permission: mismatched, call: call, stored: stored) == nil)
+    mismatched.choices.append(QuestionChoice(id: fixture.allow.id, label: fixture.allow.label))
+    #expect(fixture.resolve(permission: mismatched, call: call, stored: stored) == nil)
+    mismatched.choices = fixture.permission.choices + [.init(id: "option-d", label: "Also approve", kind: .allowOnce)]
+    #expect(fixture.resolve(permission: mismatched, call: call, stored: stored) == nil)
+}
+
 @Test func questionWithoutChoicesStaysFreeForm() throws {
     let json = #"{"id":"q-1","worker_id":"w-1","question":"Q","status":"pending","answer":""}"#
     #expect(try JSONDecoder().decode(Question.self, from: Data(json.utf8)).choices == nil)

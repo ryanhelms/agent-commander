@@ -6,6 +6,7 @@ import SwiftUI
 //   Molecule   PrettyTurnEndLine       the end of a turn: how long it worked, or why it stopped
 //              PrettyFormOutcomeLine   the line after a form reply: answered, declined, cancelled
 //              PrettyCompactionDivider the boundary of a finished compaction, and its summary
+//              PrettyHistoryGapRow     the place where a provider reported missing output
 //              PrettyChoiceCard        a provider question's choices, read-only
 //              PrettyPlanDocument      a proposed plan as Markdown beside a rule
 //              PrettyDeliverableCard   a published artifact or a sent file: name, kind, Open
@@ -40,6 +41,59 @@ struct PrettyFormOutcomeLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(outcome.spoken)
+    }
+}
+
+/// A boundary where provider output is missing (spec section H, "ACP history gap").
+/// The hollow dot and title are followed by the gap's own note, when available.
+/// The row stays open and takes no Tab stop.
+struct PrettyHistoryGapRow: View {
+    static let title = "Some history is missing here"
+
+    /// The gap's note. Nil draws the title alone.
+    var note: String? = nil
+    let metrics: PrettyMetrics
+
+    /// The gap's own text, trimmed and masked according to the transcript setting. Live gaps use
+    /// Commander's message. Replayed gaps can include the reason supplied by the provider.
+    static func note(for entry: TranscriptEntry, hidesSecrets: Bool = false) -> String? {
+        guard entry.origin?.isHistoryGap == true, case .other(_, let text) = entry.kind else { return nil }
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return nil }
+        return hidesSecrets ? SecretValues.masked(prose: plain).text : plain
+    }
+
+    /// What VoiceOver reads, once: the title, then the note.
+    static func accessibilityLabel(note: String?) -> String {
+        guard let note else { return title }
+        return title + ". " + note
+    }
+
+    private var markSize: CGFloat { metrics.density == .pip ? 10 : 12 }
+    private var markSpacing: CGFloat { metrics.density == .pip ? 7 : 10 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // The mark and its distance from the words are the live line's.
+            HStack(alignment: .center, spacing: markSpacing) {
+                PrettySpinner(isSpinning: false, size: markSize)
+                Text(verbatim: Self.title)
+                    .font(metrics.body)
+                    .foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note {
+                // Under the title's words, in the opened line's type: subordinate to the title.
+                Text(verbatim: note)
+                    .font(.system(size: metrics.detailSize))
+                    .foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, markSize + markSpacing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(note: note))
     }
 }
 
@@ -252,6 +306,37 @@ struct PrettyDeliverableCard: View {
     }
 }
 
+/// The exact recorded answer, in the open tool’s read-only result.
+struct PrettyAnsweredQuestionCard: View {
+    let questions: [PrettyAnsweredQuestion]
+    let metrics: PrettyMetrics
+    let hidesSecrets: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.blockSpacing) {
+            ForEach(questions) { question in
+                let asked = "Asked: “\(shown(question.question))”"
+                let chosen = "You chose: \(shown(question.choice))"
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: asked).font(metrics.body).foregroundStyle(Palette.foreground)
+                    Text(verbatim: chosen).font(metrics.body.weight(.medium)).foregroundStyle(Palette.foreground)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(asked) \(chosen)")
+            }
+        }
+        .padding(.horizontal, metrics.lineInset.width).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay { RoundedRectangle(cornerRadius: metrics.listRadius).strokeBorder(Palette.hairline, lineWidth: 1) }
+        .accessibilityIdentifier("pretty-answered-question")
+    }
+
+    private func shown(_ text: String) -> String {
+        PrettyAnsweredQuestion.display(text, hidesSecrets: hidesSecrets)
+    }
+}
+
 /// A call in the open: its sentence, which opens to the call's result and Source like any line,
 /// then its card. With no stored input the sentence stands alone.
 struct PrettyToolCardView<Detail: View>: View {
@@ -261,7 +346,13 @@ struct PrettyToolCardView<Detail: View>: View {
     let metrics: PrettyMetrics
     let isExpanded: Bool
     let toggle: () -> Void
+    var pullRequest: PrettyPullRequest? = nil
+    @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
     @ViewBuilder let detail: () -> Detail
+
+    private var sentence: ActivitySentence {
+        pullRequest.map { ActivitySentence("Opened pull request #\($0.number)") } ?? card.step.sentence
+    }
 
     private var tag: ActivityTag? {
         // A finished plan call is the provider's word that the plan was accepted.
@@ -273,7 +364,7 @@ struct PrettyToolCardView<Detail: View>: View {
         VStack(alignment: .leading, spacing: metrics.blockSpacing * 0.8) {
             Button(action: toggle) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    ActivitySentenceText(sentence: card.step.sentence, metrics: metrics)
+                    ActivitySentenceText(sentence: sentence, metrics: metrics)
                     if let tag { ActivityTagView(tag: tag, metrics: metrics) }
                     ActivityChevron(isExpanded: isExpanded, size: metrics.bodySize)
                     Spacer(minLength: 0)
@@ -282,7 +373,7 @@ struct PrettyToolCardView<Detail: View>: View {
             }
             .buttonStyle(ActivityRowButtonStyle())
             .textSelection(.disabled)
-            .accessibilityLabel(([card.step.sentence.plain] + [tag?.word].compactMap { $0 }).joined(separator: ", "))
+            .accessibilityLabel(([sentence.plain] + [tag?.word].compactMap { $0 }).joined(separator: ", "))
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             if isExpanded { detail().padding(.leading, 14) }
             switch card.kind {
@@ -298,7 +389,11 @@ struct PrettyToolCardView<Detail: View>: View {
                     PrettyPlanDocument(plan: plan, metrics: metrics)
                 }
             case .deliverable:
-                if case .tool(let name, _, let result)? = card.entry?.kind {
+                if let pullRequest {
+                    PrettyDeliverableCard(
+                        deliverable: PrettyDeliverable(pullRequest: pullRequest, hidesSecrets: details?.hidesSecrets ?? false),
+                        metrics: metrics)
+                } else if case .tool(let name, _, let result)? = card.entry?.kind, name != PrettyPullRequest.toolName {
                     let made = PrettyDeliverable(name: name, input: record?.input, summary: summary, result: result)
                     if !made.files.isEmpty { PrettyDeliverableCard(deliverable: made, metrics: metrics) }
                 }

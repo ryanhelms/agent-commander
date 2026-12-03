@@ -70,6 +70,8 @@ struct PrettyComposer: View {
     var stop: (() -> Void)? = nil
     /// Why Stop is disabled, when the service refuses an interrupt.
     var stopUnavailable: String? = nil
+    /// Only the focused, controllable worker supplies suggestion context.
+    var suggestionWorker: WorkerPresentation? = nil
     /// What the box holds when it first shows, for a preview or a render.
     var preview: ComposerPreview? = nil
 
@@ -85,11 +87,28 @@ struct PrettyComposer: View {
     @State private var pluginAttachments: [ComposerAttachment] = []
     @State private var picker: (source: ComposerAttachmentSource, choices: [ComposerChoice])?
     @State private var isAsking = false
+    @Environment(PromptSuggestionStore.self) private var promptSuggestions: PromptSuggestionStore?
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+
+    private struct SuggestionRead: Hashable {
+        let workerID: String
+        let session: NativeSession
+        let mark: PromptSuggestionMark
+    }
+
+    private var suggestionRead: SuggestionRead? {
+        guard let worker = suggestionWorker, let session = worker.session, queued.isEmpty,
+              let mark = PromptSuggestions.current(worker.console.transcript) else { return nil }
+        return SuggestionRead(workerID: worker.id, session: session, mark: mark)
+    }
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
 
     var body: some View {
         let metrics = PrettyMetrics(.regular)
+        let read = suggestionRead
+        let suggestions = read.flatMap {
+            promptSuggestions?.prompts(worker: $0.workerID, mark: $0.mark, session: $0.session)
+        } ?? []
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty && pluginAttachments.isEmpty
         let granted = contributionHost?.granted() ?? []
         let sources = ComposerAttachmentSource.list(in: contributions?.registry, granted: granted)
@@ -100,6 +119,12 @@ struct PrettyComposer: View {
             ForEach(queued) { message in
                 PrettyQueuedMessage(message: message, metrics: metrics,
                                     remove: removeQueued.map { remove in { remove(message.id) } })
+            }
+            if !suggestions.isEmpty, text.isEmpty, files.isEmpty, pluginAttachments.isEmpty, !isSending {
+                PrettySuggestionChips(prompts: suggestions, metrics: metrics) { prompt in
+                    text = prompt
+                    isFocused = true
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 if !slash.isEmpty {
@@ -215,6 +240,9 @@ struct PrettyComposer: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message box for \(workerName)")
+        .task(id: read) {
+            if let read { await promptSuggestions?.load(worker: read.workerID, mark: read.mark) }
+        }
     }
 
     private func attach(_ result: Result<[URL], Error>) {
@@ -244,6 +272,7 @@ struct PrettyComposer: View {
         let message = text
         let attached = files
         let added = pluginAttachments
+        let suggestion = suggestionRead
         // What a plugin added goes out as part of the message, after the developer's own text.
         let outgoing = ComposerDraft.message(text: message, attachments: added)
         isSending = true
@@ -255,6 +284,9 @@ struct PrettyComposer: View {
                 accepted = await send(outgoing)
             }
             isSending = false
+            if accepted, let suggestion {
+                promptSuggestions?.retire(worker: suggestion.workerID, mark: suggestion.mark)
+            }
             // Cleared only on acceptance, and only if the developer has not edited it meanwhile.
             if accepted, text == message, files == attached, pluginAttachments == added {
                 text = ""

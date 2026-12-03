@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // PRETTY RECORDS (DESIGN.md, "Pretty transcript"; spec sections G and H)
@@ -105,7 +106,7 @@ struct PrettyTurnEnd: Identifiable, Equatable {
 
     /// What one `turn_end` record says, or nil when it says nothing to draw: `end_turn` with no
     /// duration. The stop-reason words are spec section H's.
-    init?(_ summary: ToolDetailSummary) {
+    init?(_ summary: ToolDetailSummary, requiresStopReason: Bool = false) {
         guard summary.kind == "turn_end" else { return nil }
         id = summary.key
         switch summary.stopReason?.lowercased() {
@@ -118,6 +119,7 @@ struct PrettyTurnEnd: Identifiable, Equatable {
         case "cancelled":
             (sentence, tone, isStop) = (ActivitySentence("This turn was cancelled"), .secondary, true)
         default:
+            guard !requiresStopReason else { return nil }
             if summary.isError == true {
                 // The provider marked the result an error and named none of the reasons above.
                 (sentence, tone, isStop) = (ActivitySentence("Stopped"), .secondary, true)
@@ -131,6 +133,18 @@ struct PrettyTurnEnd: Identifiable, Equatable {
     }
 
     var spoken: String { sentence.plain }
+
+    /// A stopped ACP console without transcript history can state only its latest retained
+    /// typed stop reason. With missing order or competing records at the last position, it
+    /// has no exact result to show.
+    static func latestRetainedStop(_ summaries: [ToolDetailSummary]) -> PrettyTurnEnd? {
+        let ends = summaries.filter { $0.kind == "turn_end" }
+        guard ends.allSatisfy({ ($0.sequence ?? 0) > 0 }),
+              let sequence = ends.compactMap(\.sequence).max() else { return nil }
+        let latest = ends.filter { $0.sequence == sequence }
+        guard latest.count == 1, let record = latest.first else { return nil }
+        return PrettyTurnEnd(record, requiresStopReason: true)
+    }
 
     /// One line for a turn that holds several result records. A stop reason wins, the latest
     /// one. Otherwise the turn's own result gives the duration: the first record that names a
@@ -430,6 +444,7 @@ struct PrettyToolCard: Identifiable, Equatable {
     /// call is always the failure line.
     static func kind(name: String, result: ToolResult?, summary: ToolDetailSummary?) -> Kind? {
         let status = ToolStatus(result: result)
+        if name == PrettyPullRequest.toolName { return status == .done ? .deliverable : nil }
         switch name.lowercased() {
         case "askuserquestion", "request_user_input": return result == nil ? .question : nil
         case "exitplanmode": return status == .done || result == nil ? .plan : nil
@@ -473,6 +488,128 @@ struct PrettyChoiceQuestion: Equatable, Identifiable {
     }
 }
 
+/// A completed stock Codex choice, shown only by the tool that recorded it.
+struct PrettyAnsweredQuestion: Equatable, Identifiable {
+    let id: String
+    let question: String
+    let choice: String
+
+    static func read(entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String,
+                     record: ToolDetailRecord?) -> [Self]? {
+        guard !worker.isEmpty, case .tool("request_user_input", _, let result) = entry.kind,
+              ToolStatus(result: result) == .done,
+              let record, record.kind == "tool", record.name == "request_user_input", !record.key.isEmpty,
+              entry.detailKey == worker + ":" + record.key,
+              entries.lazy.filter({ $0.detailKey == entry.detailKey }).prefix(2).count == 1,
+              record.endedAt.flatMap(ToolDetailSummary.date) != nil,
+              let input = completeObject(record.input, field: "input", record: record),
+              let output = completeObject(record.result, field: "result", record: record),
+              output.count == 1, let answers = object(output["answers"]),
+              let questions = input["questions"]?.items, !questions.isEmpty, questions.count == answers.count else {
+            return nil
+        }
+
+        var seen: Set<String> = []
+        var resultRows: [Self] = []
+        for question in questions {
+            guard let item = object(question), let id = item["id"]?.string, !id.isEmpty, seen.insert(id).inserted,
+                  let prompt = item["question"]?.string, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let options = item["options"]?.items, !options.isEmpty,
+                  let answer = answers.first(where: { $0.key.utf8.elementsEqual(id.utf8) }),
+                  let response = object(answer.value), response.count == 1,
+                  let labels = response["answers"]?.items, labels.count == 1, let choice = labels.first?.string else { return nil }
+
+            var offered: Set<String> = []
+            var matches = false
+            for option in options {
+                guard let label = object(option)?["label"]?.string, !label.isEmpty, offered.insert(label).inserted else { return nil }
+                if label.utf8.elementsEqual(choice.utf8) { matches = true }
+            }
+            guard matches else { return nil }
+            resultRows.append(Self(id: id, question: prompt, choice: choice))
+        }
+        return resultRows
+    }
+
+    static func display(_ text: String, hidesSecrets: Bool) -> String {
+        guard hidesSecrets else { return text }
+        if SecretValues.valueLooksSecret(text) { return SecretValues.hidden(text) }
+        return SecretValues.masked(prose: text).text
+    }
+
+    private static func completeObject(_ text: String?, field: String, record: ToolDetailRecord) -> [String: OrderedJSON]? {
+        guard let text, record.truncated?.contains(field) != true, record.shortened?[field] == nil,
+              let reading = OrderedJSON.read(text), !reading.isCut else { return nil }
+        return object(reading.value)
+    }
+
+    private static func object(_ value: OrderedJSON?) -> [String: OrderedJSON]? {
+        guard let members = value?.members, Set(members.map(\.key)).count == members.count else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.map { ($0.key, $0.value) })
+    }
+}
+
+/// An exact creation receipt from the GitHub MCP server, as retained by the ACP tool reporter.
+struct PrettyPullRequest: Equatable {
+    static let toolName = "mcp.github.create_pull_request"
+
+    let repository: String
+    let number: Int
+    let url: URL
+
+    static func callKey(for entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String) -> String? {
+        guard !worker.isEmpty, case .tool(let name, _, let result) = entry.kind, name == toolName,
+              ToolStatus(result: result) == .done, entry.detailKey.hasPrefix(worker + ":"),
+              entries.lazy.filter({ $0.detailKey == entry.detailKey }).prefix(2).count == 1 else { return nil }
+        let key = String(entry.detailKey.dropFirst(worker.count + 1))
+        return key.isEmpty ? nil : key
+    }
+
+    static func read(entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String,
+                     record: ToolDetailRecord?) -> Self? {
+        guard let key = callKey(for: entry, in: entries, worker: worker),
+              let record, record.kind == "tool", record.name == toolName, record.key == key,
+              record.endedAt.flatMap(ToolDetailSummary.date) != nil,
+              let input = completeObject(record.input, field: "input", record: record),
+              input["server"]?.string == "github", input["tool"]?.string == "create_pull_request",
+              let arguments = object(input["arguments"]),
+              let owner = arguments["owner"]?.string, let repo = arguments["repo"]?.string,
+              let output = completeObject(record.result, field: "result", record: record), output.count == 2,
+              output["error"] == .null,
+              let result = object(output["result"]), result["isError"] == nil || result["isError"] == .bool(false),
+              let structured = object(result["structuredContent"]), structured.count == 1,
+              let reference = object(structured["pull_request"]), reference.count == 2,
+              let id = reference["id"]?.string, id.wholeMatch(of: /[1-9][0-9]*/) != nil,
+              let address = reference["html_url"]?.string,
+              confirms(id: id, address: address, content: result["content"]) else { return nil }
+
+        guard let url = ResultRenderer.https(address),
+              let path = address.wholeMatch(of: /https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/),
+              path.1.lowercased() == owner.lowercased(), path.2.lowercased() == repo.lowercased(),
+              path.2 != ".", path.2 != "..", let number = Int(path.3) else { return nil }
+        return Self(repository: "\(path.1)/\(path.2)", number: number, url: url)
+    }
+
+    private static func confirms(id: String, address: String, content: OrderedJSON?) -> Bool {
+        guard let content = content?.items, content.count == 1,
+              let line = object(content.first), line["type"]?.string == "text",
+              let text = line["text"]?.string, let reading = OrderedJSON.read(text), !reading.isCut,
+              let confirmation = object(reading.value), confirmation.count == 2 else { return false }
+        return confirmation["id"]?.string == id && confirmation["url"]?.string == address
+    }
+
+    private static func completeObject(_ text: String?, field: String, record: ToolDetailRecord) -> [String: OrderedJSON]? {
+        guard let text, record.truncated?.contains(field) != true, record.shortened?[field] == nil,
+              let reading = OrderedJSON.read(text), !reading.isCut else { return nil }
+        return object(reading.value)
+    }
+
+    private static func object(_ value: OrderedJSON?) -> [String: OrderedJSON]? {
+        guard let members = value?.members, Set(members.map(\.key)).count == members.count else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.map { ($0.key, $0.value) })
+    }
+}
+
 struct PrettyDeliverable: Equatable {
     struct File: Equatable, Identifiable {
         let name: String
@@ -485,6 +622,11 @@ struct PrettyDeliverable: Equatable {
 
     var files: [File] = []
     var caption: String? = nil
+
+    init(pullRequest: PrettyPullRequest, hidesSecrets: Bool) {
+        let repository = hidesSecrets ? SecretValues.masked(prose: pullRequest.repository).text : pullRequest.repository
+        files = [File(name: "\(repository) #\(pullRequest.number)", kind: "Pull request", url: pullRequest.url)]
+    }
 
     /// What a finished `Artifact` or `SendUserFile` call made, from its stored input. An
     /// artifact's link is the one address in that call's own result; with none, or more than
@@ -548,14 +690,69 @@ enum PrettyToolInput {
     static func pendingPlan(for step: ActivityStep, exactToolID: String?, summary: (String) -> ToolDetailSummary?,
                             record: (String) -> ToolDetailRecord?) -> String? {
         guard let exactToolID, step.state == .awaitingApproval, step.entries.count == 1,
-              let entry = step.entries.first, entry.id == exactToolID,
-              case .tool(let name, _, nil) = entry.kind, CommanderTool(name: name) == nil,
+              let entry = step.entries.first, entry.id == exactToolID else { return nil }
+        return openPlan(for: entry, summary: summary(entry.detailKey), record: record(entry.detailKey))
+    }
+
+    static func openPlan(for entry: TranscriptEntry, summary: ToolDetailSummary?, record: ToolDetailRecord?,
+                         requiresStoredInput: Bool = false) -> String? {
+        guard case .tool(let name, _, nil) = entry.kind, CommanderTool(name: name) == nil,
               PrettyToolCard.kind(name: name, result: nil, summary: nil) == .plan else { return nil }
-        let stored = record(entry.detailKey), brief = summary(entry.detailKey)
         // A record kept under this ID for a different tool is not this call's plan.
-        for kept in [stored?.name, brief?.name] {
+        for kept in [record?.name, summary?.name] {
             if let kept, kept.caseInsensitiveCompare(name) != .orderedSame { return nil }
         }
-        return plan(input: stored?.input, summary: brief)
+        return plan(input: record?.input, summary: requiresStoredInput ? nil : summary)
+    }
+}
+
+/// The two once-only options of an exact plan. This only describes the existing request form's
+/// choices. The buttons and keyboard both send through that form's existing reply action.
+struct PrettyPlanDecision: Equatable {
+    enum Action {
+        case approve, reject
+
+        var title: String {
+            switch self {
+            case .approve: "Approve plan once"
+            case .reject: "Reject plan once"
+            }
+        }
+    }
+
+    let requestID: String
+    private let approveID: String
+    private let rejectID: String
+
+    func action(for choiceID: String, requestID: String) -> Action? {
+        guard self.requestID == requestID else { return nil }
+        if choiceID == approveID { return .approve }
+        if choiceID == rejectID { return .reject }
+        return nil
+    }
+
+    static func resolve(request: RequestPresentation, workerID: String, session: NativeSession,
+                        displayedToolID: String?, entries: [TranscriptEntry],
+                        summary: (String) -> ToolDetailSummary?, record: (String) -> ToolDetailRecord?) -> Self? {
+        guard !request.id.isEmpty, request.workerID == workerID, request.workerSession == session, request.toolCall == nil,
+              !request.isWorkerDisconnected, let id = request.exactApprovalToolID, id == displayedToolID,
+              request.awaitingApprovalToolID == id, id.hasPrefix(workerID + ":"),
+              let digest = request.providerPlanDigest else { return nil }
+        let choices = request.choices
+        let allow = choices.filter { $0.kind == .allowOnce }
+        let reject = choices.filter { $0.kind == .rejectOnce }
+        guard Set(choices.map(\.id)).count == choices.count,
+              allow.count == 1, reject.count == 1, let approveID = allow.first?.id, let rejectID = reject.first?.id,
+              !approveID.isEmpty, !rejectID.isEmpty else { return nil }
+
+        let calls = entries.filter { $0.id == id }
+        guard calls.count == 1, let entry = calls.first, entry.isLivePermission,
+              let stored = record(entry.detailKey), stored.kind == "tool",
+              stored.key == ToolDetailStore.storedKey(worker: workerID, key: entry.detailKey),
+              stored.truncated?.contains("input") != true,
+              let plan = PrettyToolInput.openPlan(for: entry, summary: summary(entry.detailKey),
+                                                 record: stored, requiresStoredInput: true),
+              SHA256.hash(data: Data(plan.utf8)).map({ String(format: "%02x", $0) }).joined() == digest else { return nil }
+        return Self(requestID: request.id, approveID: approveID, rejectID: rejectID)
     }
 }

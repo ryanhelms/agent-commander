@@ -633,6 +633,11 @@ struct CockpitScreen: View {
 
     var body: some View {
         reactions
+            // Input requests are drawn only in the focused worker, so leaving it closes them and
+            // their reading stops. The drafts go with the reading, as when the panel closed.
+            .onChange(of: ui.zoomedWorkerID) { _, focused in
+                ui.dismissWorkerActionAccessory(unlessFocused: focused)
+            }
             // A project that left the list (another service, a folder the service dropped) leaves
             // the window on the wall, so the place and what is drawn agree.
             .onChange(of: SystemPlugins.projectKeys(in: content)) { _, keys in
@@ -1240,7 +1245,15 @@ struct CockpitScreen: View {
                                            reply: variant == .focused ? replyContext : nil, actions: tileActions,
                                            menuPresented: menuPresented, source: consoleSource(for: worker),
                                            providerSession: consoleProviderSession(for: worker),
-                                           actionAccessory: ui.workerActionAccessory(for: worker, copy: copy))
+                                           actionAccessory: ui.workerActionAccessory(
+                                            for: worker, isOnline: isOnline, copy: copy, reveal: {
+                                                if ui.zoomedWorkerID != worker.id {
+                                                    ui.zoomedRemoteWorkerID = nil
+                                                    ui.zoomedWorkerID = worker.id
+                                                    ui.returnFocusWorkerID = worker.id
+                                                    refocus(worker.id)
+                                                }
+                                            }))
             .focusable()
             .focusEffectDisabled()
             .focused(focus.panes, equals: worker.id)
