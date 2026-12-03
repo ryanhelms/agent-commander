@@ -672,12 +672,17 @@ func (a *Agent) publishResourceWithChat(ctx context.Context, s identity.Session,
 			}
 		}
 	}
-	if r.Chat && !offersNamedChatTopics(r.Capabilities) {
+	if r.Chat && (!offersNamedChatTopics(r.Capabilities) || !offersFileQuestions(r.Capabilities) || !offersPagedMessages(r.Capabilities)) {
 		capabilities := control.Capabilities{}
 		if r.Capabilities != nil {
 			capabilities = *r.Capabilities
 		}
-		capabilities.Tools = append(slices.Clone(capabilities.Tools), actions.ChatTopicsCapability)
+		capabilities.Tools = slices.Clone(capabilities.Tools)
+		for _, tool := range []string{actions.ChatTopicsCapability, actions.ChatFileQuestionCapability, actions.ChatPagedMessageCapability} {
+			if !slices.Contains(capabilities.Tools, tool) {
+				capabilities.Tools = append(capabilities.Tools, tool)
+			}
+		}
 		r.Capabilities = &capabilities
 	}
 	if i < 0 {

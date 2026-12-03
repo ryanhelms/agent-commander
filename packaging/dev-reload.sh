@@ -7,8 +7,8 @@
 # `make reload` and `make dev` call this. The script builds before it quits the app, so a compile
 # error leaves the running copy alone and says so. Changes under multiplayer/ also restart the
 # host-mode relay when its LaunchAgent is installed. Changes to the Go service (cmd/, internal/,
-# harness/, go.mod) also restart `agentctl serve`, which otherwise outlives the app. Every run's output is appended to
-# dist/dev-reload.log.
+# harness/, go.mod) also restart `agentctl serve`, which otherwise outlives the app. Reload
+# events are appended to dist/dev-reload.log; build output stays in the terminal.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -90,9 +90,9 @@ reload() {
     } >>"$LOG"
 
     say "Building"
-    if ! prebuild 2>&1 | tee -a "$LOG"; then
-        say "Build failed. The app you have open is the previous build. Details: $LOG"
-        notify "Build failed" "Still running the previous build. See dist/dev-reload.log."
+    if ! prebuild; then
+        say "Build failed. The app you have open is the previous build. See the terminal output."
+        notify "Build failed" "Still running the previous build. See the terminal output."
         return 1
     fi
 
@@ -104,9 +104,9 @@ reload() {
     fi
 
     # Incremental: the compiled products are fresh, so this copies them into the bundle and signs it.
-    if ! "$MAKE" app CONFIG="$CONFIG" 2>&1 | tee -a "$LOG"; then
-        say "Bundling failed. Agent Commander is not running. Details: $LOG"
-        notify "Bundling failed" "Agent Commander was quit and not reopened. See dist/dev-reload.log."
+    if ! "$MAKE" app CONFIG="$CONFIG"; then
+        say "Bundling failed. Agent Commander is not running. See the terminal output."
+        notify "Bundling failed" "Agent Commander was quit and not reopened. See the terminal output."
         return 1
     fi
 

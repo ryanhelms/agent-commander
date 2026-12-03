@@ -122,7 +122,7 @@ func (a *Agent) connectAutomaticFriendChat(ctx context.Context, s identity.Sessi
 	}
 	a.friendChatBindings[binding.token] = binding
 	return map[string]any{"token": binding.token, "handle": handle, "peer": peer, "receiveMode": "commander-managed",
-		"friendMode": true, "server": a.cfg.ServerID, "keepPaired": true, "fileExport": true, "threadedQuestions": true,
+		"friendMode": true, "server": a.cfg.ServerID, "keepPaired": true, "fileExport": true, "fileQuestions": true, "threadedQuestions": true,
 		"distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true, "backgroundUploads": true}, nil
 }
 

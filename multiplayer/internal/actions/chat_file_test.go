@@ -259,3 +259,56 @@ func TestChatFileExportRestoresCommittedCopyAndVerification(t *testing.T) {
 		t.Fatal("export replaced an existing path")
 	}
 }
+
+func TestChatFileQuestionBindsAllPartsAndReceivesProof(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	resource := Resource{ID: "chat-test"}
+	const peer = "file-sender"
+	const question = "Which dock is listed?"
+	text := make([]byte, chatFilePartSize+1)
+	for i := range text {
+		text[i] = 'x'
+	}
+	digest := sha256.Sum256(text)
+	part := ChatFilePart{
+		ChatAttachment: ChatAttachment{Name: "document.txt", Size: int64(len(text)), SHA256: hex.EncodeToString(digest[:])},
+		MessageID:      "file-question", Question: question, ExpectReply: true, Data: text[:chatFilePartSize],
+	}
+	receive := func(part ChatFilePart) (json.RawMessage, error) {
+		t.Helper()
+		raw, err := json.Marshal(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chatFilePart(t.Context(), cfg, resource, Request{Peer: peer, Payload: raw}, "", false)
+	}
+	if _, err := receive(part); err != nil {
+		t.Fatal(err)
+	}
+	part.Index, part.Data = 1, text[chatFilePartSize:]
+	changed := part
+	changed.Question = "Which shipment is listed?"
+	if _, err := receive(changed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a different question reused the same attachment: %v", err)
+	}
+	withoutReply := part
+	withoutReply.ExpectReply = false
+	if _, err := receive(withoutReply); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a question was accepted without reply intent: %v", err)
+	}
+	raw, err := receive(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof struct {
+		QuestionSHA256 string
+		Attachment     ChatAttachment
+	}
+	if err := json.Unmarshal(raw, &proof); err != nil || proof.QuestionSHA256 != hash([]byte(question)) || proof.Attachment != part.ChatAttachment {
+		t.Fatalf("publication did not attest the original question and file: %+v %v", proof, err)
+	}
+	inbox, err := ManagedChatInbox(t.Context(), cfg, resource.ID, peer, "", time.Time{})
+	if err != nil || len(inbox.Messages) != 1 || inbox.Messages[0].Question != question || !inbox.Messages[0].ExpectReply {
+		t.Fatalf("published document did not carry its separate question: %+v %v", inbox, err)
+	}
+}

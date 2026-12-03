@@ -33,6 +33,7 @@ import (
 const DefaultRelay = "https://srv01.agentmux.bytedesk.ai"
 
 type Config struct {
+	managedPageFixtureBytes     int
 	ServerID                    string
 	Relay, Dir, CommanderSocket string
 	Secrets                     devicekeys.Store
