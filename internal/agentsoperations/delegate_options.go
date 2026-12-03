@@ -23,14 +23,6 @@ func DelegateOptions(raw json.RawMessage) ([]DelegateOption, error) {
 	return delegateOptionsForInput(raw, reflect.TypeOf(DelegateInput{}))
 }
 
-// These are the fields populated by the current CLI and forwarded by
-// delegateRequest. A newly added input field requires an explicit adapter
-// implementation before the descriptor can advertise it as a CLI option.
-var delegateCLIFields = map[string]bool{
-	"name": true, "task": true, "client": true, "host": true,
-	"kind": true, "idempotency_key": true,
-}
-
 func delegateOptionsForInput(raw json.RawMessage, inputType reflect.Type) ([]DelegateOption, error) {
 	invalid := errors.New("delegation descriptor is incompatible with CLI options")
 	var op struct {

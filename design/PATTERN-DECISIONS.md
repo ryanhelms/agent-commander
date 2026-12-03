@@ -96,7 +96,7 @@ contribution point for versioned operation descriptions. It uses the existing
 schema-checked contribution registry instead of a second registry. Descriptors
 are metadata and neither select executable handlers nor grant authorization.
 The input, result and error schemas and authority, retry and progress fields
-provide the basis for future CLI and MCP bindings. Those bindings and parity
+provide the basis for future CLI and MCP bindings. General bindings and parity
 checks remain to be implemented. For delegation, tests now exercise the real
 MCP handler with its advertised options, check the registered route's admission
 class and validate an actual worker receipt. Agents uses one request adapter
@@ -114,7 +114,15 @@ versioned descriptor contributed by Agents. Discovery inspects that parser,
 and the inventory records its option mappings and parser defaults. The service
 still applies effective launch defaults and authorizes each request. Other CLI
 parsers, result and error schemas, and dynamic contributions remain unresolved.
-[Descriptor](../internal/agentsoperations/delegate_descriptor.go) · [CLI](../cmd/agentctl/agents_commands.go)
+[Descriptor and compatibility mapping](../internal/agentsoperations/delegate_bindings.json) · [CLI](../cmd/agentctl/agents_commands.go)
+
+For this operation only, Agents keeps the descriptor and client compatibility
+mapping together and generates the managed MCP input, registered names, CLI
+field population and request mapping. The generated adapter preserves the
+CLI and MCP empty-value difference and the existing MCP kind schema; it grants
+no authority. Unsupported mappings fail generation. Other operations, dynamic
+plugins, output/error parity and external-client authentication remain open.
+[Generator](../internal/agentsoperations/delegategen/delegation.go) · [Bootstrap tests](../internal/agentsoperations/delegategen/bootstrap_test.go)
 
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs

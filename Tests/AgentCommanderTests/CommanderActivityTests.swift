@@ -57,24 +57,41 @@ private func workflows(_ items: [ConversationItem]) -> [CommanderWorkflow] {
     items.compactMap { if case .commander(let workflow) = $0 { workflow } else { nil } }
 }
 
+private struct BridgeToolCatalog: Decodable {
+    struct Tool: Decodable { let name: String }
+    let tools: [Tool]
+}
+
+private func catalogDifferences(registered: Set<String>, displayed: Set<String>) -> (missing: Set<String>, extra: Set<String>) {
+    (registered.subtracting(displayed), displayed.subtracting(registered))
+}
+
 @Suite struct CommanderActivityTests {
     // MARK: Registrations
 
-    /// Every `commander_*` name in internal/mcpbridge (server, scoped, network and frontend
-    /// registers) has a catalog entry, and the catalog has nothing the bridge does not register.
+    /// Go contract generation compares this catalog with the actual MCP registrations
+    /// for both managed roles. The native enum must represent exactly that catalog.
     @Test func everyBridgeRegistrationIsCatalogued() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let bridge = root.appending(path: "internal/mcpbridge")
-        var registered = Set<String>()
-        for file in ["server.go", "scoped_tools.go", "network.go", "frontend.go"] {
-            let source = try String(contentsOf: bridge.appending(path: file), encoding: .utf8)
-            let pattern = try Regex(#""(commander_[a-z_]+)""#)
-            for match in source.matches(of: pattern) {
-                if let name = match.output[1].substring { registered.insert(String(name)) }
-            }
-        }
-        #expect(registered.count == 24)
-        #expect(registered == Set(CommanderTool.allCases.map(\.rawValue)))
+        let data = try Data(contentsOf: root.appending(path: "plugin-api/catalog/mcp-tools.json"))
+        let names = try JSONDecoder().decode(BridgeToolCatalog.self, from: data).tools.map(\.name)
+        let registered = Set(names)
+        #expect(!registered.isEmpty)
+        #expect(registered.count == names.count, "The generated catalog contains duplicate names")
+        let differences = catalogDifferences(registered: registered, displayed: Set(CommanderTool.allCases.map(\.rawValue)))
+        #expect(differences.missing.isEmpty, "Missing native tools: \(differences.missing)")
+        #expect(differences.extra.isEmpty, "Extra native tools: \(differences.extra)")
+    }
+
+    @Test func catalogComparisonDetectsMissingAndExtraTools() throws {
+        let registered = Set(CommanderTool.allCases.map(\.rawValue))
+        let existing = try #require(registered.first)
+        var displayed = registered
+        displayed.remove(existing)
+        displayed.insert("commander_unexpected_fixture")
+        let differences = catalogDifferences(registered: registered, displayed: displayed)
+        #expect(differences.missing == [existing])
+        #expect(differences.extra == ["commander_unexpected_fixture"])
     }
 
     @Test func everyToolHasAPurposefulDistinctLabelAndSymbol() {
