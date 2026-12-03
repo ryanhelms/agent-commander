@@ -20,13 +20,16 @@ const brokerAnchorPath = "/Library/Application Support/Agent Commander/BrokerSec
 // placement, signed caller identity, worker isolation, enrollment or authority.
 // A future store constructor must independently prove checkout and Git
 // exclusion against this same held anchor before any security-state creation.
+// Each held component must report a supported mount whose mounter UID is root;
+// non-root or ambiguous metadata is unavailable even if otherwise usable.
+// This observation cannot establish source ownership or exclude physical aliases.
 // The trusted root installer/administrator can still change the filesystem
 // between checks; this type detects only changes its checks observe.
 type BrokerAnchor struct {
 	mu       sync.Mutex
 	dir      *Directory
 	identity instanceIdentity
-	mounts   []string
+	mounts   []brokerMountEvidence
 }
 
 // OpenBrokerAnchor opens only the fixed, already existing root-owned directory.
@@ -68,16 +71,16 @@ func OpenBrokerAnchor() (*BrokerAnchor, error) {
 	return anchor, nil
 }
 
-func captureBrokerAnchor(dir *Directory) (instanceIdentity, []string, error) {
+func captureBrokerAnchor(dir *Directory) (instanceIdentity, []brokerMountEvidence, error) {
 	dir.mu.Lock()
 	defer dir.mu.Unlock()
 	identity, err := directoryIdentity(dir.dirs[len(dir.dirs)-1])
 	if err != nil {
 		return instanceIdentity{}, nil, err
 	}
-	mounts := make([]string, 0, len(dir.dirs))
+	mounts := make([]brokerMountEvidence, 0, len(dir.dirs))
 	for _, part := range dir.dirs {
-		mount, err := mountIdentity(part)
+		mount, err := readBrokerMount(part)
 		if err != nil {
 			return instanceIdentity{}, nil, err
 		}
@@ -106,15 +109,17 @@ func (a *BrokerAnchor) Validate() error {
 	if len(a.mounts) != len(d.dirs) {
 		return ErrBrokerAnchorUnavailable
 	}
+	observed := make([]brokerMountEvidence, 0, len(d.dirs))
 	for i, held := range d.dirs {
 		var st unix.Stat_t
 		if err := unix.Fstat(int(held.Fd()), &st); err != nil || !brokerAnchorMode(st.Uid, uint32(st.Mode), i == len(d.dirs)-1) {
 			return ErrBrokerAnchorUnavailable
 		}
-		mount, err := mountIdentity(held)
-		if err != nil || mount != a.mounts[i] {
+		mount, err := readBrokerMount(held)
+		if err != nil {
 			return ErrBrokerAnchorUnavailable
 		}
+		observed = append(observed, mount)
 		var fd int
 		if i == 0 {
 			fd, err = unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
@@ -129,6 +134,9 @@ func (a *BrokerAnchor) Validate() error {
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrBrokerAnchorUnavailable, err)
 		}
+	}
+	if !brokerMountChainMatches(a.mounts, observed) {
+		return ErrBrokerAnchorUnavailable
 	}
 	identity, err := directoryIdentity(d.dirs[len(d.dirs)-1])
 	if err != nil || identity != a.identity {
