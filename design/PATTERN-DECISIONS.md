@@ -142,18 +142,36 @@ to its actual handler and admission separately. The schemas overaccept some
 inputs: the runtime also rejects names and tasks that are blank after Unicode
 whitespace trimming, idempotency keys over 256 UTF-8 bytes, and run IDs that
 are not valid local API path segments. These checks and the remaining input
-and binding gaps are not a complete machine-checkable parity contract. Each
-request uses a fresh local connection,
+and binding gaps are not a complete machine-checkable parity contract. The
+protected adapters also reject a request before dispatch when its final JSON
+body exceeds 1 MiB; this limit includes the parent and JSON escaping. Each
+request uses a fresh HTTP/1 local connection,
 does not follow redirects or retry, and never falls back to the legacy worker
-route. Non-success responses and interrupted responses are treated as having
-an unknown outcome. If the CLI cannot print a successful response, it reports
-that the request may have taken effect; receipt recovery is not yet established.
+route. The one-shot transport bounds its response at 4 MiB and preserves an
+observed HTTP error status when a body is too large or interrupted. No protected
+worker-success or receipt contract exists yet. Both client adapters withhold
+every unexpected successful HTTP response and report an uncertain outcome,
+without exposing the body or falling back to legacy execution. A future
+success contract requires a reviewed schema and authorization/recovery
+semantics before it can be accepted. Failures preparing the HTTP request are
+reported before this client sends it; transport failures and unusable
+successful responses are uncertain and advise
+reconciliation before retry. Non-success responses remain unknown outcomes,
+and an observed HTTP status is retained. The one-shot client withholds
+non-success bodies and peer-supplied reason text. Agents supplies one fixed
+message for an exact 503 refusal; other responses expose only the numeric
+status. A matching message is not proof that no effect occurred. Ordinary
+API calls retain their existing error behavior. Receipt recovery is not yet
+established, and a disconnected client may receive no message.
 The MCP adapter rejects malformed Unicode and duplicate decoded argument names
 before remarshal, with the existing 1 MiB effective-content lower bound; it
 does not attest to bytes before the MCP transport. The service owns its
 admission and can report that protected execution is unavailable; these client
 bindings do not establish authorization, process isolation, or protected work.
-Legacy delegation retains its existing request encoding and receipts.
+Legacy delegation retains its existing request encoding and receipts. A pinned
+pre-route service fixture checks the new clients receive 404 without invoking
+the legacy worker route, and that older clients reject the new command and
+tool. This is compatibility evidence, not protected authority.
 [Request mapping](../internal/agentsoperations/delegate_protected.go) ·
 [Pinned old-service fixture](../cmd/agentctl/delegate_protected_old_service_test.go)
 

@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestProtectedDelegateCLIClosedOutput(t *testing.T) {
+func TestProtectedDelegateCLIRejectsUnexpectedSuccessWithClosedOutput(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "ac-protected-output-")
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +27,9 @@ func TestProtectedDelegateCLIClosedOutput(t *testing.T) {
 	var requests atomic.Int32
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/runs/run/delegations-v2" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
 		_, _ = w.Write([]byte(`{"id":"fixture-receipt"}`))
 	})}
 	go server.Serve(listener)
@@ -47,8 +50,8 @@ func TestProtectedDelegateCLIClosedOutput(t *testing.T) {
 	cmd.Stdout = write
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), "response could not be written") || !strings.Contains(stderr.String(), "may have taken effect") || !strings.Contains(stderr.String(), "reconcile before retrying") {
-		t.Fatalf("broken stdout: %v %s", err, stderr.String())
+	if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), "unexpected protected delegation response") || !strings.Contains(stderr.String(), "outcome is unknown") || !strings.Contains(stderr.String(), "reconcile before retrying") || strings.Contains(stderr.String(), "fixture-receipt") || strings.Contains(stderr.String(), "response could not be written") {
+		t.Fatalf("unexpected success with closed stdout: %v %s", err, stderr.String())
 	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("sent %d requests", got)

@@ -63,11 +63,14 @@ func run(args []string) error {
 		return err
 	}
 	var b json.RawMessage
-	if call.once {
+	if call.once && call.refusal != nil {
+		b, err = env.api.DoOnceWithRefusal(ctx, call.method, call.path, call.input, *call.refusal)
+	} else if call.once {
 		b, err = env.api.DoOnce(ctx, call.method, call.path, call.input)
 	} else {
 		b, err = env.api.Do(ctx, call.method, call.path, call.input)
 	}
+	b, err = validateCallResponse(call, b, err)
 	if err != nil {
 		return err
 	}
@@ -100,6 +103,20 @@ func run(args []string) error {
 		}
 	}
 	return nil
+}
+
+// validateCallResponse keeps transport errors intact and validates only
+// responses from successful calls that have a feature-owned result contract.
+func validateCallResponse(call apiCall, result json.RawMessage, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, err
+	}
+	if call.validateResponse != nil {
+		if err := call.validateResponse(result); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 func invalidArgs(name string) error {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 
@@ -38,6 +39,33 @@ func ProtectedDelegateRequest(parent string, in DelegateInput) (map[string]strin
 		delete(request, "parent_id")
 	}
 	return request, nil
+}
+
+const protectedDelegateBodyLimit = 1 << 20
+
+// ProtectedDelegateBody bounds the exact JSON bytes used for this request.
+// It does not establish that the service will accept or authorize the call.
+func ProtectedDelegateBody(parent string, in DelegateInput) (localapi.PreparedJSON, error) {
+	var empty localapi.PreparedJSON
+	remaining := protectedDelegateBodyLimit
+	for _, value := range []string{parent, in.Name, in.Task, in.Client, in.Host, in.Kind, in.Key} {
+		if len(value) > remaining {
+			return empty, errors.New("protected delegation request exceeds 1 MiB; no request sent")
+		}
+		remaining -= len(value)
+	}
+	request, err := ProtectedDelegateRequest(parent, in)
+	if err != nil {
+		return empty, err
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return empty, err
+	}
+	if len(raw) > protectedDelegateBodyLimit {
+		return empty, errors.New("protected delegation request exceeds 1 MiB; no request sent")
+	}
+	return localapi.NewPreparedJSON(raw)
 }
 
 // ValidateProtectedArguments checks the raw MCP arguments before their decoded
@@ -86,9 +114,29 @@ func DelegateProtected(ctx context.Context, client *localapi.Client, runPath, pa
 	if !utf8.ValidString(runPath) {
 		return nil, errors.New("protected delegation run path must be valid UTF-8")
 	}
-	request, err := ProtectedDelegateRequest(parent, in)
+	request, err := ProtectedDelegateBody(parent, in)
 	if err != nil {
 		return nil, err
 	}
-	return client.DoOnce(ctx, "POST", runPath+ProtectedDelegateRouteSuffix, request)
+	result, err := client.DoOnceWithRefusal(ctx, "POST", runPath+ProtectedDelegateRouteSuffix, request, ProtectedDelegateRefusal())
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateProtectedDelegateResponse(result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ProtectedDelegateRefusal describes only the current fixed service response.
+// Matching it is not authentication or evidence that no effect occurred.
+func ProtectedDelegateRefusal() localapi.FixedRefusal {
+	return localapi.FixedRefusal{StatusCode: http.StatusServiceUnavailable, Body: "{\"error\":\"protected execution is unavailable\"}\n", Message: "protected execution is unavailable"}
+}
+
+// ValidateProtectedDelegateResponse refuses all successful HTTP responses
+// until a protected worker and receipt contract exists. A peer may have acted;
+// the result is uncertain, and the response body must not be disclosed.
+func ValidateProtectedDelegateResponse(_ json.RawMessage) error {
+	return errors.New("unexpected protected delegation response; outcome is unknown, reconcile before retrying")
 }

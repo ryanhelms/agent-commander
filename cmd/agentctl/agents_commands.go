@@ -295,11 +295,12 @@ var delegateProtectedCommand = command{
 			return apiCall{}, errInvalidArgs
 		}
 		input := agentsoperations.DelegateCLIInput(positional[3], strings.Join(positional[4:], " "), values)
-		request, err := agentsoperations.ProtectedDelegateRequest(positional[2], input)
+		request, err := agentsoperations.ProtectedDelegateBody(positional[2], input)
 		if err != nil {
 			return apiCall{}, err
 		}
-		return apiCall{method: "POST", path: "/v1/runs/" + id + agentsoperations.ProtectedDelegateRouteSuffix, input: request, once: true}, nil
+		refusal := agentsoperations.ProtectedDelegateRefusal()
+		return apiCall{method: "POST", path: "/v1/runs/" + id + agentsoperations.ProtectedDelegateRouteSuffix, input: request, once: true, validateResponse: agentsoperations.ValidateProtectedDelegateResponse, refusal: &refusal}, nil
 	},
 }
 

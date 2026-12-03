@@ -78,7 +78,7 @@ func TestProtectedDelegateRegisteredTool(t *testing.T) {
 		}
 		requests <- body
 		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprint(w, `{"error":"protected unavailable"}`)
+		fmt.Fprintln(w, `{"error":"protected execution is unavailable"}`)
 	})}
 	go httpServer.Serve(listener)
 	t.Cleanup(func() { _ = httpServer.Close() })
@@ -106,7 +106,7 @@ func TestProtectedDelegateRegisteredTool(t *testing.T) {
 	}
 	result := invoke(`{"name":"n","task":"t","client":"","kind":"review","idempotency_key":"a,b"}`)
 	content, ok := result.Content[0].(*mcp.TextContent)
-	if !ok || !strings.Contains(content.Text, "503") || !strings.Contains(content.Text, "protected unavailable") {
+	if !ok || !strings.Contains(content.Text, "503") || !strings.Contains(content.Text, "protected execution is unavailable") || !strings.Contains(content.Text, "reconcile before retrying") {
 		t.Fatalf("lost service refusal: %+v", result)
 	}
 	want := map[string]string{"name": "n", "task": "t", "parent_id": "parent", "kind": "review", "idempotency_key": "a,b"}
