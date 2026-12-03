@@ -111,7 +111,11 @@ func openProtectedDirectoryMode(home string, roots CheckoutRoots, create bool, c
 		dir.Close()
 		return nil, err
 	}
-	fd, err := unix.Openat(int(dir.dirs[len(dir.dirs)-1].Fd()), ".lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	flags := unix.O_RDWR | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	if create {
+		flags |= unix.O_CREAT
+	}
+	fd, err := unix.Openat(int(dir.dirs[len(dir.dirs)-1].Fd()), ".lock", flags, 0600)
 	if err != nil {
 		dir.Close()
 		return nil, err

@@ -80,7 +80,11 @@ func OpenInstanceRegistry(roots CheckoutRoots) (*InstanceRegistry, error) {
 }
 
 func openInstanceRegistry(home string, roots CheckoutRoots) (*InstanceRegistry, error) {
-	dir, err := openProtectedDirectory(home, roots, ".agent-commander", "security", "registry")
+	return openInstanceRegistryMode(home, roots, true)
+}
+
+func openInstanceRegistryMode(home string, roots CheckoutRoots, create bool) (*InstanceRegistry, error) {
+	dir, err := openProtectedDirectoryMode(home, roots, create, ".agent-commander", "security", "registry")
 	if err != nil {
 		return nil, err
 	}

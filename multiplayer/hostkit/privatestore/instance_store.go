@@ -48,7 +48,10 @@ func InitializeInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceSto
 }
 
 // OpenInstanceStore opens only an active, already initialized store. It never
-// creates a missing store or marker. Registry and store locks are not nested.
+// creates a missing registry directory, lock, store or marker. Placement is
+// checked before opening each existing lock. CheckoutRoots must supply an
+// independently complete and current inventory; this API cannot prove its
+// completeness or exclude unknown checkouts. Registry and store locks are not nested.
 // It checks the state directory and marker, but does not fence subsequent
 // registry/policy changes. Individual record writes have no persistent
 // uncertainty latch; policy and credential consumers must not rely on this
@@ -81,7 +84,11 @@ func RecoverInstanceStore(stateDir string, roots CheckoutRoots) (*InstanceStore,
 }
 
 func withInstanceRegistry(home string, roots CheckoutRoots, fn func(*InstanceRegistry) error) error {
-	r, err := openInstanceRegistry(home, roots)
+	return withInstanceRegistryMode(home, roots, true, fn)
+}
+
+func withInstanceRegistryMode(home string, roots CheckoutRoots, create bool, fn func(*InstanceRegistry) error) error {
+	r, err := openInstanceRegistryMode(home, roots, create)
 	if err != nil {
 		return err
 	}
@@ -285,7 +292,13 @@ func getInstanceStoreRecord(home, stateDir string, roots CheckoutRoots) (registr
 }
 
 func openInstanceStore(home, stateDir string, roots CheckoutRoots) (*Directory, error) {
-	snapshot, record, err := getInstanceStoreRecord(home, stateDir, roots)
+	var snapshot registrySnapshot
+	var record instanceRecord
+	err := withInstanceRegistryMode(home, roots, false, func(r *InstanceRegistry) error {
+		var err error
+		snapshot, record, err = r.storeRecord(stateDir)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +418,9 @@ func createInstanceNamespace(home, id string, roots CheckoutRoots, exclusive boo
 	} else if err := syncDirectory(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	return openInstanceNamespace(home, id, roots)
+	// Explicit initialization/recovery may create the namespace lock. Ordinary
+	// open-existing operations require that lock to already be present.
+	return openProtectedDirectoryMode(home, roots, true, ".agent-commander", "security", "instances", id)
 }
 
 func (d *Directory) requireOnly(allowed ...string) error {
