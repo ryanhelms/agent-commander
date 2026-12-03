@@ -1,6 +1,6 @@
 # App restyle toward the conversation language: proposal
 
-**Option C was chosen on 2026-11-26** and is being recorded in DESIGN.md as an approved target. Nothing is in tokens.json or Swift. Mockup: [app-restyle.html](app-restyle.html). The Pretty transcript itself is already approved in DESIGN.md ("Pretty transcript"); this covers everything else.
+**Historical proposal from 2026-11-26.** [The current Quiet scope](../../DESIGN.md#quiet-theme-two-speeds-approved-target-foundations-built) preserves production agent consoles and the harness terminal well. This page and [its mockup](app-restyle.html) record the earlier proposal, including the subsequently withdrawn console and terminal treatments.
 
 **Recommendation:** option C, built as a third theme beside Console and Black glass, so nothing ships until each surface has been compared.
 

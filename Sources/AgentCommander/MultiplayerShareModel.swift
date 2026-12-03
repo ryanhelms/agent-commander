@@ -1039,10 +1039,12 @@ final class MultiplayerShareModel {
     @discardableResult
     func postComment(_ text: String, to request: String, on server: String,
                      report: (@MainActor (_ failure: String?) -> Void)? = nil,
+                     whileCurrent: (@MainActor () -> Bool)? = nil,
                      then: (@MainActor (MultiplayerClient) async -> Void)? = nil) -> Task<Void, Never>? {
         guard Self.canPost(comment: text), let tray else { return nil }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return tray.act("Posting your comment…", failing: "Couldn’t post the comment.", report: report) { client in
+            guard whileCurrent?() ?? true else { throw CancellationError() }
             let scoped = client.scoped(to: server)
             try await scoped.comment(request: request, text: text)
             await then?(scoped)

@@ -28,6 +28,15 @@ import SwiftUI
 enum TeamsPlace {
     /// Shown in the Workspaces group while the person works in no workspace.
     static let workspaces = LiveShell.workspaces
+    static let workspaceLink = "teams.workspace-link"
+    private static let linkedWorkspacePrefix = "teams.linked-workspace:"
+
+    static func linkedWorkspace(_ key: String) -> String { linkedWorkspacePrefix + key }
+
+    static func linkedWorkspaceKey(of place: String) -> String? {
+        guard place.hasPrefix(linkedWorkspacePrefix) else { return nil }
+        return String(place.dropFirst(linkedWorkspacePrefix.count))
+    }
     static let groups = "teams.groups"
     static let hosts = "teams.hosts"
     static let knowledge = "teams.knowledge"
@@ -41,14 +50,15 @@ enum TeamsPlace {
 
     /// The `server/workspace` key of a workspace place.
     static func workspaceKey(of place: String) -> String? {
-        place.hasPrefix("team:") ? String(place.dropFirst("team:".count)) : nil
+        linkedWorkspaceKey(of: place) ?? (place.hasPrefix("team:") ? String(place.dropFirst("team:".count)) : nil)
     }
 
-    static func hasPage(_ id: String) -> Bool { id == workspaces || tools.contains(id) || id.hasPrefix("team:") }
+    static func hasPage(_ id: String) -> Bool { id == workspaces || id == workspaceLink || tools.contains(id) || workspaceKey(of: id) != nil }
 
     static func title(_ id: String) -> String {
         switch id {
         case workspaces: "Workspaces"
+        case workspaceLink: "Workspace link"
         case groups: "Groups"
         case hosts: "Hosts"
         case knowledge: "Knowledge"
@@ -182,6 +192,35 @@ struct TeamsDevice: Identifiable, Equatable {
     var isOnline: Bool? = nil
 }
 
+struct TeamsAdminScope: Equatable, Hashable, Sendable {
+    let server: String
+    let viewer: String
+}
+
+enum TeamsAdminSection: String, Hashable, Sendable {
+    case policy, requests, roster
+
+    var title: String {
+        switch self {
+        case .policy: "Policy"
+        case .requests: "Membership requests"
+        case .roster: "Members and devices"
+        }
+    }
+}
+
+enum TeamsAdminReadPhase: Equatable {
+    case loading, ready, failed(String)
+
+    init<Value>(_ load: MultiplayerLoad<Value>) {
+        switch load {
+        case .loading: self = .loading
+        case .loaded: self = .ready
+        case .failed(let reason): self = .failed(reason)
+        }
+    }
+}
+
 struct TeamsPagesContent {
     /// One server the person is signed in to, and what it lists.
     struct Server: Identifiable {
@@ -191,7 +230,10 @@ struct TeamsPagesContent {
         var isAdmin = false
         var friends: [MultiplayerFriend] = []
         var groups: [MultiplayerGroup] = []
+        var reviewViewer: NetworkThreadViewer? = nil
+        var scopedGroups: [MultiplayerGroup] = []
         var workspaces: [MultiplayerWorkspace] = []
+        var scopedWorkspaces: [MultiplayerWorkspace] = []
         var knowledge: [MultiplayerKnowledgeItem] = []
         /// Hosts you lend here, and hosts friends lend.
         var hosts: [TeamsHost] = []
@@ -204,8 +246,19 @@ struct TeamsPagesContent {
         var requests: [MultiplayerMembershipRequest]? = nil
         /// The widest scope the relay lets a member share knowledge with, as it tells every member.
         var knowledgeWidest: MultiplayerKnowledgeScope? = nil
-        /// Why the policy or the member and device lists couldn't be read.
-        var adminProblem: String? = nil
+        var policyRead = TeamsAdminReadPhase.ready
+        var rosterRead = TeamsAdminReadPhase.ready
+        var requestsRead = TeamsAdminReadPhase.ready
+
+        var adminScope: TeamsAdminScope? { isAdmin ? TeamsAdminScope(server: id, viewer: handle) : nil }
+
+        func adminRead(_ section: TeamsAdminSection) -> TeamsAdminReadPhase {
+            switch section {
+            case .policy: policyRead
+            case .requests: requestsRead
+            case .roster: rosterRead
+            }
+        }
     }
 
     var now = Date()
@@ -225,7 +278,7 @@ struct TeamsPagesContent {
     var cardProblems: [String: String] = [:]
     var readingCards: Set<String> = []
     /// The window's own reads: the last directory search and the last run on each host.
-    var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    var search: TeamsSearchState? = nil
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// How the last action on a row ended, and the rows whose action still runs.
     var results: [String: NetworkActionResult] = [:]
@@ -269,6 +322,31 @@ struct TeamsPagesContent {
         guard let parts = TeamsKey.split(key), let server = server(parts.server),
               let item = server.knowledge.first(where: { $0.id == parts.id }) else { return nil }
         return (server, item)
+    }
+
+    /// The version of a knowledge item being read: the one chosen when the versions that were
+    /// read hold it, the listed item otherwise. Every action on the item takes this value.
+    func reading(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> MultiplayerKnowledgeItem {
+        guard let version, version != item.version else { return item }
+        return versions[TeamsKey.make(item.id, on: server)]?.value?.first { $0.version == version } ?? item
+    }
+
+    /// Whether the version named for an item can be read. A link can name a version before the
+    /// versions are read, or one the item doesn't have. `reading` gives the latest then, so no
+    /// action may take its value: the page says what is missing and Install is off.
+    enum NamedVersion: Equatable {
+        /// The latest, or a named version the versions read hold.
+        case shown
+        /// The versions are still being read, or failed to read, so the named one isn't known yet.
+        case looking(Int)
+        /// The versions were read and none is the named one.
+        case missing(Int)
+    }
+
+    func named(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> NamedVersion {
+        guard let version, version != item.version else { return .shown }
+        guard let all = versions[TeamsKey.make(item.id, on: server)]?.value else { return .looking(version) }
+        return all.contains { $0.version == version } ? .shown : .missing(version)
     }
 
     func host(_ key: String) -> (server: Server, host: TeamsHost)? {
@@ -434,10 +512,12 @@ struct TeamsPagesContent {
                     cell("skills", "skills", rows.filter { $0.item.kind == MultiplayerKnowledgeKind.skill.rawValue }.count),
                     cell("servers", "servers", Set(rows.map(\.server)).count)]
         case TeamsPlace.directory:
-            let found = search?.value
-            return [cell("resources", "resources found", found?.resources.count ?? 0),
-                    cell("people", "people found", found?.handles.count ?? 0),
-                    cell("endorsed", "endorsed", found?.resources.filter { !$0.endorsements.isEmpty }.count ?? 0, tone: .working)]
+            let found = search?.visible?.found
+            let earlier = search?.stale != nil
+            return [cell("resources", earlier ? "earlier resources" : "resources found", found?.resources.count ?? 0),
+                    cell("people", earlier ? "earlier people" : "people found", found?.handles.count ?? 0),
+                    cell("endorsed", earlier ? "earlier endorsed" : "endorsed",
+                         found?.resources.filter { !$0.endorsements.isEmpty }.count ?? 0, tone: earlier ? .neutral : .working)]
         case TeamsPlace.admin:
             let members = adminServers.flatMap(\.members)
             return [cell("servers", "servers you run", adminServers.count),
@@ -606,6 +686,59 @@ enum TeamsHosted: Hashable {
     case policy(server: String)
 }
 
+/// A submitted query and the relay account whose directory was searched.
+struct TeamsSearchRequest: Hashable {
+    let server: String
+    let viewer: String
+    let query: String
+
+    func matches(_ server: TeamsPagesContent.Server?) -> Bool {
+        server?.id == self.server && server?.handle == viewer
+    }
+}
+
+/// The last successful snapshot, including the query it actually answered.
+struct TeamsSearchResults: Equatable {
+    let request: TeamsSearchRequest
+    var found: MultiplayerDirectorySearch
+}
+
+/// A Directory read's presentation. Earlier results are visible when the current read fails,
+/// if both searches were scoped to the same relay and signed-in account.
+struct TeamsSearchState: Equatable {
+    let request: TeamsSearchRequest
+    var load: MultiplayerLoad<MultiplayerDirectorySearch>
+    var previous: TeamsSearchResults? = nil
+
+    var value: MultiplayerDirectorySearch? { load.value }
+    private var current: TeamsSearchResults? { value.map { TeamsSearchResults(request: request, found: $0) } }
+    var lastGood: TeamsSearchResults? { current ?? previous }
+    var stale: TeamsSearchResults? { load.failure == nil ? nil : previous }
+    var visible: TeamsSearchResults? { current ?? stale }
+
+    /// Lays a completed endorsement over the snapshot that contained the row, preserving
+    /// any newer search's loading or failure state.
+    mutating func endorse(_ endorsement: MultiplayerEndorsement, resource: String, on target: TeamsSearchRequest) {
+        if request == target, case .loaded(var found) = load {
+            found.endorse(endorsement, resource: resource)
+            load = .loaded(found)
+        } else if previous?.request == target {
+            previous?.found.endorse(endorsement, resource: resource)
+        }
+    }
+}
+
+private extension MultiplayerDirectorySearch {
+    mutating func endorse(_ endorsement: MultiplayerEndorsement, resource: String) {
+        guard let index = resources.firstIndex(where: { $0.id == resource }),
+              !resources[index].endorsements.contains(endorsement) else { return }
+        let hit = resources[index]
+        resources[index] = MultiplayerDirectoryHit(id: hit.id, handle: hit.handle, name: hit.name, kind: hit.kind,
+                                                    actions: hit.actions, capabilities: hit.capabilities,
+                                                    endorsements: hit.endorsements + [endorsement])
+    }
+}
+
 /// A knowledge item and where installing it writes.
 struct TeamsInstallDraft: Equatable {
     enum Destination: Equatable {
@@ -623,6 +756,9 @@ struct TeamsInstallDraft: Equatable {
     let destination: Destination
     /// The `${NAME}` placeholders the item holds.
     var placeholders: [String] = []
+    /// The exact version the confirmation was drawn from: the one being read when Install was
+    /// pressed. The action installs this version and no other. Nil for a caller that names none.
+    var reading: MultiplayerKnowledgeItem? = nil
 
     /// A skill's file name: letters, digits, dashes, dots and underscores of the item's name.
     static func skillFolder(_ name: String) -> String {
@@ -701,8 +837,44 @@ enum TeamsConfirmation: Equatable {
     case removeMember(handle: String, group: String)
     case install(TeamsInstallDraft)
     case setPolicy(server: String)
-    case suspend(handle: String, server: String)
-    case revokeDevice(device: String, server: String)
+    case suspend(handle: String, scope: TeamsAdminScope)
+    case revokeDevice(device: String, scope: TeamsAdminScope)
+}
+
+/// The exact card and workspace named by the Board's selection.
+struct TeamsBoardReviewTarget: Equatable {
+    let workspace: String
+    let id: String
+
+    var key: String { TeamsKey.make(id, on: workspace) }
+
+    init(workspace: String, id: String) {
+        self.workspace = workspace
+        self.id = id
+    }
+
+    init?(selection: String?, workspace: String) {
+        let prefix = workspace + "/"
+        guard let selection, selection.hasPrefix(prefix), selection.count > prefix.count else { return nil }
+        self.init(workspace: workspace, id: String(selection.dropFirst(prefix.count)))
+    }
+
+    static func opened(_ selection: TeamsPagesSelection, in workspace: String) -> Self? {
+        guard !isCovered(selection, in: workspace) else { return nil }
+        return Self(selection: selection.card, workspace: workspace)
+    }
+
+    static func isCovered(_ selection: TeamsPagesSelection, in workspace: String) -> Bool {
+        if case .workspace? = selection.composer { return true }
+        return selection.band(of: workspace) != .board
+            || selection.composer == .card(workspace: workspace)
+            || selection.composer == .editWorkspace(workspace)
+            || selection.confirming == .leaveWorkspace(workspace: workspace)
+    }
+
+    static func rows(_ content: TeamsPagesContent, in workspace: String) -> [TeamsBoardCard] {
+        MultiplayerCard.State.allCases.flatMap { content.boardCards($0, in: workspace) }
+    }
 }
 
 struct TeamsPagesSelection: Equatable {
@@ -710,20 +882,65 @@ struct TeamsPagesSelection: Equatable {
     var band: [String: TeamsBand] = [:]
     /// The open card, as `workspace key/card`.
     var card: String? = nil
+    var cardReviews: [String: NetworkApprovalReviewState] = [:]
     var composer: TeamsComposer? = nil
     var confirming: TeamsConfirmation? = nil
     /// The claim that stopped the last claim, so its row can be found.
     var conflict: String? = nil
+    /// The claim opened from Combined view, keyed by workspace and claim ID.
+    var combinedClaim: String? = nil
     var group: String? = nil
+    var groupReview = NetworkApprovalReviewState()
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
+    var hostReview = NetworkApprovalReviewState()
+    var linkedReview: TeamsLinkedReview? = nil
+    var linkedWorkspace: TeamsLinkedWorkspace? = nil
     var knowledge: String? = nil
+    /// The version of the open item being read. Nil reads the latest.
+    var knowledgeVersion: Int? = nil
+    /// The item a link named, while it is still the open one (TeamsKnowledgeLink.swift).
+    var knowledgeLinked: TeamsLinkedKnowledge? = nil
+    /// How each item's review is shown, and the row a closed review hands the keyboard to. The
+    /// value is the Approvals review's own (NetworkApprovalReview.swift), keyed by item key.
+    var knowledgeReview = NetworkApprovalReviewState()
     /// The search result whose reputation is open, by resource key.
     var hit: String? = nil
+    var directoryReview = NetworkApprovalReviewState()
     var searchServer: String? = nil
     var adminServer: String? = nil
 
+    func canShowReview(_ subject: TeamsReviewLink.Subject, key: String, in content: TeamsPagesContent) -> Bool {
+        guard let linkedReview, linkedReview.link.subject == subject, linkedReview.link.key == key else { return true }
+        guard !content.isUnavailable, let viewer = linkedReview.viewer,
+              let server = content.server(linkedReview.link.server), server.reviewViewer == viewer else { return false }
+        switch subject {
+        case .group: return server.scopedGroups.contains { $0.id == linkedReview.link.id }
+        case .host: return content.host(key) != nil || content.offeredHost(key) != nil
+        }
+    }
+
+    func canShowWorkspace(_ key: String, in content: TeamsPagesContent) -> Bool {
+        guard let linked = linkedWorkspace, linked.link.key == key else { return true }
+        guard !content.isUnavailable, let viewer = linked.viewer,
+              let server = content.server(linked.link.server), server.reviewViewer == viewer else { return false }
+        return server.scopedWorkspaces.contains { $0.id == linked.link.workspace }
+    }
+
     func band(of workspace: String) -> TeamsBand { band[workspace] ?? .board }
+
+    /// The selection once a knowledge item is opened on a version, or on the latest when none is
+    /// named. A composer and any confirmation, drawn for something else, are put away. Nothing
+    /// is installed or shared.
+    func opening(knowledge key: String, version: Int?) -> TeamsPagesSelection {
+        var next = self
+        next.knowledge = key
+        next.knowledgeVersion = version
+        next.knowledgeLinked = nil
+        next.composer = nil
+        next.confirming = nil
+        return next
+    }
 }
 
 struct TeamsPagesDrafts: Equatable {
@@ -754,6 +971,8 @@ enum TeamsIntent {
     case askLeave(workspace: String)
     case showBand(TeamsBand, workspace: String)
     case openCard(String?, workspace: String)
+    case showCardReview(NeedsYouReviewMode, target: TeamsBoardReviewTarget)
+    case closeCardReview(TeamsBoardReviewTarget)
     case newCard(workspace: String), sendCard
     case claimCard(MultiplayerCard, workspace: String)
     case askReleaseCard(MultiplayerCard, workspace: String)
@@ -764,10 +983,12 @@ enum TeamsIntent {
     case askRemoveQueued(MultiplayerQueueEntry, workspace: String)
     case askMerge(workspace: String)
     case openWorker(TeamsCombinedRow, workspace: String)
+    case openCombinedClaim(String, workspace: String)
     case openLink(URL)
 
     // Groups
     case openGroup(String?)
+    case showGroup(NeedsYouReviewMode, group: String)
     case newGroup(server: String), createGroup
     case addMember(String, group: String)
     case askRemoveMember(String, group: String)
@@ -775,24 +996,34 @@ enum TeamsIntent {
 
     // Hosts
     case openHost(String?)
+    case showHost(NeedsYouReviewMode, host: String)
     case runHost(resource: String, server: String)
     case shareHost(resource: String, server: String)
     case requestHost(resource: String, server: String)
 
     // Knowledge
     case openKnowledge(String?)
+    /// Reads a version of the open item. Nil reads the latest.
+    case readVersion(Int?)
+    /// Reads the open item's versions again, after a read that failed.
+    case readVersionsAgain(String)
+    /// Shows one item's review beside the library or as a full view. The item is named by its key.
+    case showKnowledge(NeedsYouReviewMode, item: String)
     case startShare(server: String), sendShare
     case askInstall(MultiplayerKnowledgeItem, server: String)
 
     // Directory
     case chooseSearchServer(String)
     case search
+    case retrySearch
     case openHit(String?)
+    case showHit(NeedsYouReviewMode, resource: String)
     case endorse(resource: String, server: String)
     case requestAccess(resource: String, server: String)
 
     // Admin
     case chooseAdminServer(String)
+    case retryAdmin(TeamsAdminSection, server: String)
     case askSetPolicy(server: String)
     case askSuspend(String, server: String)
     case unsuspend(String, server: String)
@@ -859,12 +1090,14 @@ struct TeamsPageActions {
         = { draft, server in unavailable(draft.trimmedName, server) }
     var installKnowledge: @MainActor (TeamsInstallDraft) async -> Result
         = { draft in unavailable(draft.item, draft.server) }
+    /// Reads a listed item's versions again, by item key. Nil where the window reads nothing.
+    var readVersionsAgain: (@MainActor (_ key: String) async -> Void)? = nil
     /// Asks where an MCP item is saved. Nil when the person cancels.
     var chooseInstallFile: (@MainActor (_ name: String) -> String?)? = nil
 
     // Directory and reputation
-    var search: @MainActor (_ query: String, _ server: String) async -> MultiplayerLoad<MultiplayerDirectorySearch>
-        = { _, _ in .failed("Not available.") }
+    var search: @MainActor (TeamsSearchRequest) async -> MultiplayerLoad<MultiplayerDirectorySearch>
+        = { _ in .failed("Not available.") }
     var endorse: @MainActor (_ resource: String, _ skill: String, _ server: String) async -> Result
         = { resource, _, server in unavailable(resource, server) }
 
@@ -874,13 +1107,14 @@ struct TeamsPageActions {
     var requestAccess: (@MainActor (_ resource: String, _ server: String) -> Void)? = nil
 
     // Admin
+    var retryAdmin: @MainActor (TeamsAdminSection, TeamsAdminScope) async -> Void = { _, _ in }
     /// Saves what differs from `saved`.
     var setPolicy: @MainActor (MultiplayerPolicyDraft, _ saved: MultiplayerRelayPolicy, _ server: String) async -> Result
         = { _, _, server in unavailable("policy", server) }
-    var setSuspended: @MainActor (_ handle: String, _ server: String, _ suspended: Bool) async -> Result
-        = { handle, server, _ in unavailable(handle, server) }
-    var revokeDevice: @MainActor (_ device: String, _ server: String) async -> Result
-        = { device, server in unavailable(device, server) }
+    var setSuspended: @MainActor (_ handle: String, TeamsAdminScope, _ suspended: Bool) async -> Result
+        = { handle, scope, _ in unavailable(handle, scope.server) }
+    var revokeDevice: @MainActor (_ device: String, TeamsAdminScope) async -> Result
+        = { device, scope in unavailable(device, scope.server) }
     var decideRequest: @MainActor (_ request: String, _ server: String, _ approve: Bool) async -> Result
         = { request, server, _ in unavailable(request, server) }
 }
@@ -948,11 +1182,22 @@ struct TeamsClaimOutcome: Equatable {
 /// share every flow.
 @Observable @MainActor
 final class TeamsPagesState {
-    var selection = TeamsPagesSelection()
+    var selection = TeamsPagesSelection() {
+        didSet {
+            // The server picker and the window's route can both move the Directory.
+            if selection.searchServer != oldValue.searchServer {
+                searchGeneration &+= 1
+                search = nil
+            }
+        }
+    }
     var drafts = TeamsPagesDrafts()
     let results = NetworkRowResults()
     /// The window's own reads.
-    var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    var search: TeamsSearchState? = nil
+    private var searchGeneration = 0
+    private(set) var adminDraftScope: TeamsAdminScope?
+    private var adminRetries: [TeamsAdminScope: Set<TeamsAdminSection>] = [:]
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// What the last action confirmed, why it failed, and why the open form was refused.
     var notice: String? = nil
@@ -965,6 +1210,8 @@ final class TeamsPagesState {
     private(set) var refusals: [String: MultiplayerClaimRefusal] = [:]
     /// The one action that isn't a row's: what it is doing.
     var working: String? = nil
+    /// The items whose versions are being read again, by item key, so one press is one read.
+    private var versionReads: Set<String> = []
 
     /// The content with the window's own reads and results laid over it.
     /// `place` is the page being drawn: a message raised on another page is left out.
@@ -972,7 +1219,7 @@ final class TeamsPagesState {
         var shown = content
         shown.results = results.results
         shown.running = results.running
-        shown.search = search
+        shown.search = directorySearch(in: content)
         shown.hostRuns = hostRuns
         let isHere = place == nil || messagePlace == nil || messagePlace == place
         shown.notice = isHere ? notice : nil
@@ -982,6 +1229,107 @@ final class TeamsPagesState {
         return shown
     }
 
+    private var workspaceLinkOpens = 0
+
+    func selectWorkspace(_ id: String, band: TeamsBand?, card: String?, on server: String, linked: Bool) {
+        if linked, let link = TeamsWorkspaceLink(server: server, workspace: id, band: band, card: card) {
+            open(linkedWorkspace: link)
+        } else {
+            let key = TeamsKey.make(id, on: server)
+            if let band { selection.band[key] = band }
+            if let card { selection.card = TeamsKey.make(card, on: key) }
+        }
+    }
+
+    func open(linkedWorkspace link: TeamsWorkspaceLink, grace: Duration = CommanderOpenRequest.linkGrace) {
+        workspaceLinkOpens += 1
+        let generation = workspaceLinkOpens
+        selection.linkedWorkspace = TeamsLinkedWorkspace(link: link, generation: generation)
+        selection.card = nil
+        selection.confirming = nil
+        selection.composer = nil
+        selection.combinedClaim = nil
+        drafts.cardResult = ""
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.selection.linkedWorkspace?.generation == generation else { return }
+            self.selection.linkedWorkspace?.isSettled = true
+        }
+    }
+
+    func bindWorkspaceViewer(_ viewer: NetworkThreadViewer, generation: Int) {
+        guard selection.linkedWorkspace?.generation == generation, selection.linkedWorkspace?.viewer == nil else { return }
+        selection.linkedWorkspace?.viewer = viewer
+    }
+
+    func resolveWorkspaceLink(in content: TeamsPagesContent, generation: Int) -> String? {
+        guard let linked = selection.linkedWorkspace, linked.generation == generation, !linked.hasOpened,
+              selection.canShowWorkspace(linked.link.key, in: content) else { return nil }
+        let link = linked.link
+        selection.linkedWorkspace?.hasOpened = true
+        selection.band[link.key] = link.band ?? .board
+        selection.card = link.card.map { TeamsKey.make($0, on: link.key) }
+        return link.place
+    }
+
+    private var linkedReviewOpens = 0
+
+    func selectReview(_ subject: TeamsReviewLink.Subject, id: String, on server: String,
+                      linked: Bool, grace: Duration = CommanderOpenRequest.linkGrace) {
+        clearLinkedReview()
+        let key = TeamsKey.make(id, on: server)
+        switch subject {
+        case .group: selection.group = key
+        case .host: selection.host = key
+        }
+        guard linked, let link = TeamsReviewLink(subject: subject, server: server, id: id) else { return }
+        selection.composer = nil
+        selection.confirming = nil
+        if subject == .host { drafts.hostRun = MultiplayerHostRunDraft() }
+        linkedReviewOpens += 1
+        let opened = linkedReviewOpens
+        selection.linkedReview = TeamsLinkedReview(link: link, generation: opened)
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.selection.linkedReview?.generation == opened else { return }
+            self.selection.linkedReview?.isSettled = true
+        }
+    }
+
+    func bindReviewViewer(_ viewer: NetworkThreadViewer, generation: Int) {
+        guard selection.linkedReview?.generation == generation, selection.linkedReview?.viewer == nil else { return }
+        selection.linkedReview?.viewer = viewer
+    }
+
+    private func clearLinkedReview() {
+        guard let linked = selection.linkedReview else { return }
+        switch linked.link.subject {
+        case .group: selection.group = nil
+        case .host: selection.host = nil
+        }
+        selection.linkedReview = nil
+        selection.confirming = nil
+    }
+
+    /// Counts the links opened, so the wait of an earlier one never settles a later one.
+    private var linkedOpens = 0
+
+    /// Opens a knowledge item from a link, on the version it names. Nothing is checked, read or
+    /// installed here: the page looks for the item in the libraries, and says it is looking until
+    /// they have had time to arrive.
+    func open(linkedKnowledge key: String, version: Int?, grace: Duration = CommanderOpenRequest.linkGrace) {
+        selection = selection.opening(knowledge: key, version: version)
+        selection.knowledgeLinked = TeamsLinkedKnowledge(key: key)
+        linkedOpens += 1
+        let opened = linkedOpens
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            // Only the latest link's own wait settles it, and only while its item is still open.
+            guard let self, self.linkedOpens == opened, self.selection.knowledgeLinked?.key == key else { return }
+            self.selection.knowledgeLinked?.isSettled = true
+        }
+    }
+
     /// `place` is the page these values are for. Every action sent through them reports to that
     /// page alone.
     func pages(_ content: TeamsPagesContent, place: String? = nil, through actions: TeamsPageActions, go: @escaping (String) -> Void,
@@ -989,12 +1337,22 @@ final class TeamsPagesState {
         let laid = shown(content, place: place)
         return TeamsPages(content: laid, selection: selection,
                           drafts: Binding(get: { [self] in drafts }, set: { [self] in drafts = $0 }),
-                          send: { [self] intent in send(intent, in: laid, through: actions, go: go, from: place) }, host: host)
+                          send: { [self] intent in send(intent, in: laid, through: actions, go: go, from: place) },
+                          host: host, adminDraftScope: adminDraftScope)
     }
 
     /// The window left a page: what that page last said goes with it, and so does a second press
     /// that was waiting there.
     func left(_ place: String) {
+        if let linked = selection.linkedWorkspace,
+           (place == linked.link.place && linked.hasOpened) || (place == TeamsPlace.workspaceLink && !linked.hasOpened) {
+            if TeamsBoardReviewTarget(selection: selection.card, workspace: linked.link.key) != nil {
+                selection.card = nil
+                drafts.cardResult = ""
+            }
+            selection.linkedWorkspace = nil
+        }
+        if selection.linkedReview?.link.subject.place == place { clearLinkedReview() }
         if messagePlace == nil || messagePlace == place {
             notice = nil
             failure = nil
@@ -1007,12 +1365,21 @@ final class TeamsPagesState {
     func hostCancelled(_ hosted: TeamsHosted) {
         switch hosted {
         case .card: selection.card = nil
-        case .hostRun: selection.host = nil
+        case .hostRun(let key):
+            if selection.host == key { closeHost() }
         case .policy: break
         case .workspace, .claim, .queue, .knowledge:
             selection.composer = nil
             refusal = nil
         }
+    }
+
+    private func closeHost() {
+        guard let key = selection.host else { return }
+        selection.hostReview.close(key)
+        selection.host = nil
+        if selection.linkedReview?.link.subject == .host { selection.linkedReview = nil }
+        selection.confirming = nil
     }
 
     /// Who stopped the last claim on a card.
@@ -1117,13 +1484,31 @@ final class TeamsPagesState {
             selection.confirming = .leaveWorkspace(workspace: workspace)
         case .showBand(let band, let workspace):
             selection.band[workspace] = band
+            selection.combinedClaim = nil
             selection.composer = nil
             selection.confirming = nil
             refusal = nil
         case .openCard(let card, let workspace):
-            selection.card = card.map { TeamsKey.make($0, on: workspace) }
+            let key = card.map { TeamsKey.make($0, on: workspace) }
+            if key != nil, selection.card == key, selection.composer == nil { return }
+            selection.card = key
             selection.composer = nil
             selection.confirming = nil
+            drafts.cardResult = ""
+        case .showCardReview(let mode, let target):
+            guard TeamsBoardReviewTarget.opened(selection, in: target.workspace) == target else { return }
+            selection.cardReviews[target.workspace, default: NetworkApprovalReviewState()].setMode(mode, for: target.key)
+        case .closeCardReview(let target):
+            guard TeamsBoardReviewTarget.opened(selection, in: target.workspace) == target else { return }
+            if selection.confirming == .releaseCard(card: target.id, workspace: target.workspace) {
+                selection.confirming = nil
+                return
+            }
+            let rows = TeamsBoardReviewTarget.rows(content, in: target.workspace)
+            if let returning = rows.first(where: { $0.key == target.key }) ?? rows.first {
+                selection.cardReviews[target.workspace, default: NetworkApprovalReviewState()].close(returning.key)
+            }
+            selection.card = nil
             drafts.cardResult = ""
         case .newCard(let workspace):
             drafts.card = MultiplayerCardDraft()
@@ -1202,14 +1587,42 @@ final class TeamsPagesState {
         case .openWorker(let row, _):
             // Your own worker is on the wall; a friend's is reached through its hand-off.
             go(row.isMine ? LiveShell.wall : NetworkPlace.handoffs)
+        case .openCombinedClaim(let id, let workspace):
+            guard place.flatMap(TeamsPlace.workspaceKey(of:)) == workspace, selection.band(of: workspace) == .combined,
+                  content.combinedRows(in: workspace).contains(where: { $0.claim?.id == id }),
+                  let found = content.workspace(workspace),
+                  let claim = found.workspace.claims.first(where: { $0.id == id }) else { return }
+            selection.composer = nil
+            selection.confirming = nil
+            selection.conflict = nil
+            refusal = nil
+            if claim.kind == MultiplayerClaim.Kind.card.rawValue, content.card(claim.key, in: workspace) != nil {
+                selection.band[workspace] = .board
+                selection.card = TeamsKey.make(claim.key, on: workspace)
+                selection.combinedClaim = nil
+                drafts.cardResult = ""
+            } else {
+                selection.band[workspace] = .claims
+                selection.combinedClaim = TeamsKey.make(claim.id, on: workspace)
+            }
         case .openLink(let url):
             NSWorkspace.shared.open(url)
 
         // Groups
         case .openGroup(let key):
+            if let key {
+                guard content.group(key) != nil,
+                      selection.group != key || selection.composer != nil || selection.linkedReview?.link.subject == .group else { return }
+            } else if let closed = selection.group {
+                selection.groupReview.close(closed)
+            }
             selection.group = key
+            if selection.linkedReview?.link.subject == .group { selection.linkedReview = nil }
             selection.composer = nil
             selection.confirming = nil
+        case .showGroup(let mode, let key):
+            guard selection.group == key else { return }
+            selection.groupReview.setMode(mode, for: key)
         case .newGroup(let server):
             drafts.groupName = ""
             open(.group(server: server))
@@ -1219,24 +1632,37 @@ final class TeamsPagesState {
             guard !name.isEmpty else { return }
             submit(TeamsKey.result("composer", server), from: place) { await actions.createGroup(name, server) }
         case .addMember(let handle, let group):
-            guard let parts = TeamsKey.split(group) else { return }
+            guard selection.canShowReview(.group, key: group, in: content), let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place) { await actions.setMember(handle, parts.id, parts.server, true) }
         case .askRemoveMember(let handle, let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             selection.confirming = .removeMember(handle: handle, group: group)
         case .askDeleteGroup(let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             selection.confirming = .deleteGroup(group)
 
         // Hosts
         case .openHost(let key):
+            guard let key else {
+                closeHost()
+                return
+            }
+            guard selection.host != key || selection.linkedReview?.link.subject == .host,
+                  content.host(key) != nil || content.offeredHost(key) != nil else { return }
+            if selection.linkedReview?.link.subject == .host { selection.linkedReview = nil }
             selection.host = key
             selection.confirming = nil
-            if let key, let found = content.offeredHost(key) {
-                let commands = found.entry.capabilities?.commands?.map(\.name) ?? []
-                drafts.hostRun = MultiplayerHostRunDraft(command: commands.first ?? "")
+            if let found = content.offeredHost(key) {
+                drafts.hostRun = MultiplayerHostRunDraft(command: found.entry.capabilities?.commands?.first?.name ?? "")
             }
+        case .showHost(let mode, let key):
+            guard selection.host == key,
+                  content.host(key) != nil || content.offeredHost(key) != nil || selection.linkedReview?.link.key == key else { return }
+            selection.hostReview.setMode(mode, for: key)
         case .runHost(let resource, let server):
-            guard drafts.hostRun.canSend else { return }
-            let draft = drafts.hostRun, key = TeamsKey.make(resource, on: server)
+            let key = TeamsKey.make(resource, on: server)
+            guard drafts.hostRun.canSend, selection.canShowReview(.host, key: key, in: content) else { return }
+            let draft = drafts.hostRun
             results.run(TeamsKey.result("host", key), { [self] in
                 let answer = await actions.runHost(draft, resource, server)
                 if let reply = answer.1 { hostRuns[key] = reply }
@@ -1246,19 +1672,40 @@ final class TeamsPagesState {
             })
         case .shareHost(let resource, let server):
             actions.shareHost?(resource, server)
-        case .requestHost(let resource, let server), .requestAccess(let resource, let server):
+        case .requestHost(let resource, let server):
             actions.requestAccess?(resource, server)
 
         // Knowledge
         case .openKnowledge(let key):
+            // Close, the named Back and Escape: the keyboard goes back to the row of the item that was open.
+            if key == nil, let closed = selection.knowledge { selection.knowledgeReview.close(closed) }
             selection.knowledge = key
+            selection.knowledgeVersion = nil
+            selection.knowledgeLinked = nil
             selection.composer = nil
             selection.confirming = nil
+        case .readVersion(let version):
+            // A confirmation names the version it was asked for, so it goes when another is read.
+            if case .install? = selection.confirming { selection.confirming = nil }
+            selection.knowledgeVersion = version
+        case .readVersionsAgain(let key):
+            // Only the open item, while a library still lists it. The version being read stays
+            // as it is, so a read that fails again leaves Install off.
+            guard selection.knowledge == key, content.item(key) != nil,
+                  let again = actions.readVersionsAgain, versionReads.insert(key).inserted else { return }
+            Task { [self] in
+                await again(key)
+                versionReads.remove(key)
+            }
+        case .showKnowledge(let mode, let item):
+            selection.knowledgeReview.setMode(mode, for: item)
         case .startShare(let server):
             var draft = MultiplayerKnowledgeDraft()
             draft.scope = content.server(server)?.policy.flatMap { MultiplayerKnowledgeScope(rawValue: $0.knowledgeDefault) } ?? .private
             drafts.knowledge = draft
             selection.knowledge = nil
+            selection.knowledgeVersion = nil
+            selection.knowledgeLinked = nil
             open(.knowledge(server: server))
         case .sendShare:
             guard case .knowledge(let server)? = selection.composer, drafts.knowledge.canSend else { return }
@@ -1273,59 +1720,168 @@ final class TeamsPagesState {
             let file = MultiplayerKnowledgeKind(rawValue: item.kind) == .mcp ? actions.chooseInstallFile?(item.name.multiplayerDisplay) : nil
             // An MCP item with no file chosen installs nothing.
             guard let destination = TeamsInstallDraft.destination(for: item, file: file) else { return }
+            // `item` is the version being read. The page keeps reading it while the confirmation
+            // waits, so a newer version that arrives meanwhile doesn't change what is confirmed.
+            if selection.knowledge == TeamsKey.make(item.id, on: server) { selection.knowledgeVersion = item.version }
             selection.confirming = .install(TeamsInstallDraft(server: server, item: item.id, name: item.name.multiplayerDisplay,
                                                               kind: item.kind, destination: destination,
-                                                              placeholders: item.placeholders))
+                                                              placeholders: item.placeholders, reading: item))
 
         // Directory
         case .chooseSearchServer(let server):
+            guard content.server(server) != nil, selection.searchServer != server else { return }
             selection.searchServer = server
             selection.hit = nil
-            search = nil
+            drafts.skill = ""
         case .search:
             let query = drafts.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !query.isEmpty, let server = selection.searchServer ?? content.servers.first?.id else { return }
-            selection.searchServer = server
-            selection.hit = nil
-            search = .loading
-            Task { [self] in search = await actions.search(query, server) }
+            guard !query.isEmpty, let server = directoryServer(in: content) else { return }
+            beginSearch(TeamsSearchRequest(server: server.id, viewer: server.handle, query: query), through: actions)
+        case .retrySearch:
+            guard let failed = directorySearch(in: content), failed.load.failure != nil else { return }
+            beginSearch(failed.request, through: actions)
         case .openHit(let key):
+            guard selection.hit != key else { return }
+            if let key {
+                guard let parts = TeamsKey.split(key), directoryHit(parts.id, on: parts.server, in: content) != nil else { return }
+            } else if let closed = selection.hit, let parts = TeamsKey.split(closed),
+                      directoryHit(parts.id, on: parts.server, in: content) != nil {
+                selection.directoryReview.close(closed)
+            }
             selection.hit = key
             drafts.skill = ""
+        case .showHit(let mode, let key):
+            guard selection.hit == key, let parts = TeamsKey.split(key),
+                  directoryHit(parts.id, on: parts.server, in: content) != nil else { return }
+            selection.directoryReview.setMode(mode, for: key)
+        case .requestAccess(let resource, let server):
+            guard selection.hit == TeamsKey.make(resource, on: server),
+                  directoryHit(resource, on: server, in: content) != nil else { return }
+            actions.requestAccess?(resource, server)
         case .endorse(let resource, let server):
             let skill = drafts.skill.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !skill.isEmpty else { return }
-            run(TeamsKey.result("endorse", TeamsKey.make(resource, on: server)), from: place,
+            let key = TeamsKey.make(resource, on: server)
+            guard !skill.isEmpty, selection.hit == key,
+                  let target = directoryHit(resource, on: server, in: content) else { return }
+            run(TeamsKey.result("endorse", key), from: place,
                 { await actions.endorse(resource, skill, server) },
                 done: { [self] in
-                    drafts.skill = ""
-                    // The search holds the endorsements it read, so the new one is laid over it.
-                    if var found = search?.value, let index = found.resources.firstIndex(where: { $0.id == resource }) {
-                        let hit = found.resources[index]
-                        found.resources[index] = MultiplayerDirectoryHit(
-                            id: hit.id, handle: hit.handle, name: hit.name, kind: hit.kind, actions: hit.actions,
-                            capabilities: hit.capabilities,
-                            endorsements: hit.endorsements + [MultiplayerEndorsement(handle: content.handle(on: server), skill: skill)])
-                        search = .loaded(found)
+                    if selection.hit == key, search?.visible?.request == target,
+                       drafts.skill.trimmingCharacters(in: .whitespacesAndNewlines) == skill {
+                        drafts.skill = ""
                     }
+                    search?.endorse(MultiplayerEndorsement(handle: target.viewer, skill: skill), resource: resource, on: target)
                 })
 
         // Admin
         case .chooseAdminServer(let server):
-            selection.adminServer = server
-            selection.confirming = nil
-            drafts.policy = content.server(server)?.policy.map(MultiplayerPolicyDraft.init) ?? MultiplayerPolicyDraft()
+            guard let listed = content.server(server), let scope = listed.adminScope else { return }
+            chooseAdmin(scope, saved: listed.policy)
+        case .retryAdmin(let section, let server):
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope,
+                  case .failed = listed.adminRead(section),
+                  adminRetries[scope, default: []].insert(section).inserted else { return }
+            Task { [self] in
+                await actions.retryAdmin(section, scope)
+                adminRetries[scope]?.remove(section)
+                if adminRetries[scope]?.isEmpty == true { adminRetries[scope] = nil }
+            }
         case .askSetPolicy(let server):
-            guard let saved = content.server(server)?.policy, drafts.policy.changes(from: saved)?.isEmpty == false else { return }
+            guard let listed = selectedAdmin(server, in: content), listed.policyRead == .ready,
+                  listed.adminScope == adminDraftScope, let saved = listed.policy,
+                  drafts.policy.changes(from: saved)?.isEmpty == false else { return }
             selection.confirming = .setPolicy(server: server)
         case .askSuspend(let handle, let server):
-            selection.confirming = .suspend(handle: handle, server: server)
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
+                  handle != listed.handle else { return }
+            selection.confirming = .suspend(handle: handle, scope: scope)
         case .unsuspend(let handle, let server):
-            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, false) }
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && $0.isSuspended }) else { return }
+            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, scope, false) }
         case .askRevoke(let device, let server):
-            selection.confirming = .revokeDevice(device: device, server: server)
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
+                  listed.devices.contains(where: { $0.id == device }) else { return }
+            selection.confirming = .revokeDevice(device: device, scope: scope)
         case .decideRequest(let request, let server, let approve):
+            guard let listed = selectedAdmin(server, in: content), listed.requestsRead == .ready,
+                  listed.requests?.contains(where: { $0.id == request }) == true else { return }
             run(TeamsKey.result("request", TeamsKey.make(request, on: server)), from: place) { await actions.decideRequest(request, server, approve) }
+        }
+    }
+
+    private func selectedAdmin(_ id: String, in content: TeamsPagesContent) -> TeamsPagesContent.Server? {
+        let selected = selection.adminServer.flatMap { candidate in content.adminServers.first { $0.id == candidate } }
+            ?? content.adminServers.first
+        return selected?.id == id ? selected : nil
+    }
+
+    func chooseAdmin(_ scope: TeamsAdminScope, saved: MultiplayerRelayPolicy?) {
+        guard selection.adminServer != scope.server || adminDraftScope != scope else { return }
+        selection.adminServer = scope.server
+        selection.confirming = nil
+        adminDraftScope = scope
+        drafts.policy = saved.map(MultiplayerPolicyDraft.init) ?? MultiplayerPolicyDraft()
+    }
+
+    /// Refresh untouched fields without discarding edits made during a load or save.
+    func applyAdminPolicy(_ saved: MultiplayerRelayPolicy, to scope: TeamsAdminScope, over basis: MultiplayerPolicyDraft) {
+        guard adminDraftScope == scope, selection.adminServer == scope.server else { return }
+        let updated = MultiplayerPolicyDraft(saved)
+        guard basis != updated else { return }
+        var draft = drafts.policy
+        func refresh<Value: Equatable>(_ field: WritableKeyPath<MultiplayerPolicyDraft, Value>) {
+            if draft[keyPath: field] == basis[keyPath: field] { draft[keyPath: field] = updated[keyPath: field] }
+        }
+        refresh(\.knowledgeDefault)
+        refresh(\.knowledgeWidest)
+        refresh(\.reputationVisibility)
+        refresh(\.directory)
+        refresh(\.maxGrantDays)
+        refresh(\.maxBudgetTokens)
+        refresh(\.retentionDays)
+        drafts.policy = draft
+        if selection.confirming == .setPolicy(server: scope.server) { selection.confirming = nil }
+    }
+
+    private func directoryServer(in content: TeamsPagesContent) -> TeamsPagesContent.Server? {
+        if let selected = selection.searchServer { return content.server(selected) }
+        return content.servers.first
+    }
+
+    private func directorySearch(in content: TeamsPagesContent) -> TeamsSearchState? {
+        guard let search, search.request.matches(directoryServer(in: content)) else { return nil }
+        return search
+    }
+
+    /// Returns the scope of the selected row only while the page lists it.
+    private func directoryHit(_ id: String, on server: String, in content: TeamsPagesContent) -> TeamsSearchRequest? {
+        guard let visible = directorySearch(in: content)?.visible, visible.request.server == server,
+              visible.found.resources.contains(where: { $0.id == id }) else { return nil }
+        return visible.request
+    }
+
+    private func beginSearch(_ request: TeamsSearchRequest, through actions: TeamsPageActions) {
+        selection.searchServer = request.server
+        selection.hit = nil
+        drafts.skill = ""
+        searchGeneration &+= 1
+        let generation = searchGeneration
+        let last = search?.lastGood
+        let previous = last.flatMap {
+            $0.request.server == request.server && $0.request.viewer == request.viewer ? $0 : nil
+        }
+        search = TeamsSearchState(request: request, load: .loading, previous: previous)
+        Task { [weak self] in
+            let answer = await actions.search(request)
+            guard let self, searchGeneration == generation, search?.request == request else { return }
+            if let found = answer.value, found.query != request.query {
+                search?.load = .failed("The directory returned results for a different query.")
+            } else {
+                search?.load = answer
+                if answer.value != nil { search?.previous = nil }
+            }
         }
     }
 
@@ -1371,22 +1927,34 @@ final class TeamsPagesState {
                 report(result, from: nil)
             }
         case .deleteGroup(let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             guard let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place, { await actions.deleteGroup(parts.id, parts.server) },
                 done: { [self] in if selection.group == group { selection.group = nil } })
         case .removeMember(let handle, let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             guard let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place) { await actions.setMember(handle, parts.id, parts.server, false) }
         case .install(let draft):
             run(TeamsKey.result("install", TeamsKey.make(draft.item, on: draft.server)), from: place) { await actions.installKnowledge(draft) }
         case .setPolicy(let server):
-            guard let saved = content.server(server)?.policy else { return }
+            guard let listed = selectedAdmin(server, in: content), listed.policyRead == .ready,
+                  listed.adminScope == adminDraftScope, let saved = listed.policy else { return }
             let draft = drafts.policy
             run(TeamsKey.result("policy", server), from: place) { await actions.setPolicy(draft, saved, server) }
-        case .suspend(let handle, let server):
-            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, true) }
-        case .revokeDevice(let device, let server):
-            run(TeamsKey.result("device", TeamsKey.make(device, on: server)), from: place) { await actions.revokeDevice(device, server) }
+        case .suspend(let handle, let scope):
+            guard let listed = selectedAdmin(scope.server, in: content), listed.adminScope == scope, listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
+                  handle != listed.handle else { return }
+            run(TeamsKey.result("member", TeamsKey.make(handle, on: scope.server)), from: place) {
+                await actions.setSuspended(handle, scope, true)
+            }
+        case .revokeDevice(let device, let scope):
+            guard let listed = selectedAdmin(scope.server, in: content), listed.adminScope == scope, listed.rosterRead == .ready,
+                  listed.devices.contains(where: { $0.id == device }) else { return }
+            run(TeamsKey.result("device", TeamsKey.make(device, on: scope.server)), from: place) {
+                await actions.revokeDevice(device, scope)
+            }
         }
     }
 }
@@ -1401,6 +1969,11 @@ struct TeamsPages {
     var host: ((TeamsHosted) -> AnyView)? = nil
     /// The plugins each workspace recommends, where something reads them (PluginRecommendations.swift).
     var recommendations: PluginRecommendationsContext? = nil
+    /// The keyboard focus of the window that draws the pages: the live shell hands its own down.
+    /// Nil where a page is drawn alone (a preview, a render or a test); a page that binds leaves
+    /// then keeps a holder of its own (`WindowFocusHolder`).
+    var focus: WindowFocus? = nil
+    var adminDraftScope: TeamsAdminScope? = nil
 
     /// A page's result for a key, and whether it still runs.
     func result(_ subject: String, _ key: String) -> NetworkActionResult? { content.results[TeamsKey.result(subject, key)] }

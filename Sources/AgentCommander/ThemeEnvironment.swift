@@ -95,7 +95,8 @@ extension View {
 
 /// A colour role of the current theme. Increase Contrast swaps the secondary ink for
 /// `strongSecondary` and every rule or outline role for `strongBorder`, as tokens.json
-/// "appearanceOverrides" requires.
+/// "appearanceOverrides" requires. It also raises the tertiary ink one step, to `secondary`, and a
+/// group, count or crumb ink of the main window's frame with the quiet ink it holds.
 struct ThemeInk: ShapeStyle {
     let role: KeyPath<Theme, ThemeColor> & Sendable
 
@@ -103,16 +104,29 @@ struct ThemeInk: ShapeStyle {
         let theme = environment.theme
         if environment.usesStrongContrast {
             if role == \Theme.color.secondary { return theme.contrast.strongSecondary.color }
+            if role == \Theme.color.tertiary { return theme.color.secondary.color }
             if Self.isOutline(role) { return theme.contrast.strongBorder.color }
+            // A shell ink that holds one of the two quiet inks is raised as that ink is.
+            if Self.isShellInk(role) {
+                let value = theme[keyPath: role]
+                if value == theme.color.secondary { return theme.contrast.strongSecondary.color }
+                if value == theme.color.tertiary { return theme.color.secondary.color }
+            }
         }
         return theme[keyPath: role].color
+    }
+
+    static func isShellInk(_ role: KeyPath<Theme, ThemeColor>) -> Bool {
+        role == \Theme.shell.groupInk || role == \Theme.shell.countInk || role == \Theme.shell.crumbInk
+            // A table's column names are raised the same way.
+            || role == \Theme.page.headerInk
     }
 
     static func isOutline(_ role: KeyPath<Theme, ThemeColor>) -> Bool {
         role == \Theme.color.hair || role == \Theme.color.border || role == \Theme.surface.panelEdge
             || role == \Theme.surface.markEdge || role == \Theme.surface.unselectedEdge
             || role == \Theme.surface.fieldEdge || role == \Theme.surface.controlEdge || role == \Theme.surface.tagEdge
-            || role == \Theme.wall.groupEdge
+            || role == \Theme.wall.groupEdge || role == \Theme.page.regionEdge
     }
 }
 

@@ -21,6 +21,9 @@ import (
 )
 
 const ChatFileAction = "chat.file"
+const ChatFileQuestionCapability = "ac-chat.file-questions"
+const ChatPagedMessageCapability = "ac-chat.paged-messages"
+const ChatTextAttachmentName = "message.txt"
 const chatFilePartSize = 32 << 10
 
 // Managed replies supply complete verified text to a fresh, tool-free turn.
@@ -40,6 +43,7 @@ type ChatFilePart struct {
 	MessageID   string     `json:"messageId"`
 	ReplyTo     string     `json:"replyTo,omitempty"`
 	ExpectReply bool       `json:"expectReply,omitempty"`
+	Question    string     `json:"question,omitempty"`
 	Topic       *ChatTopic `json:"topic,omitempty"`
 	Index       int64      `json:"index"`
 	Data        []byte     `json:"data"`
@@ -49,6 +53,7 @@ type chatFileManifest struct {
 	ChatAttachment
 	ReplyTo     string `json:"replyTo,omitempty"`
 	ExpectReply bool   `json:"expectReply,omitempty"`
+	Question    string `json:"question,omitempty"`
 }
 
 func (part ChatFilePart) last() int64 {
@@ -59,7 +64,8 @@ func (part ChatFilePart) last() int64 {
 }
 
 func (part ChatFilePart) Valid() bool {
-	if !part.Topic.valid() || part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
+	if (part.Question != "" && (!part.ExpectReply || !ChatInlineTextFits(part.Question) || !utf8.ValidString(part.Question) ||
+		strings.ContainsRune(part.Question, '\x00'))) || !part.Topic.valid() || part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
 		!identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
 		len(part.Name) == 0 || len(part.Name) > 240 || part.Name == "." || part.Name == ".." ||
 		strings.ContainsAny(part.Name, `/\`) || strings.ContainsFunc(part.Name, unicode.IsControl) {
@@ -100,7 +106,7 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 	}
 	manifest := filepath.Join(dir, "manifest.json")
 	var prior chatFileManifest
-	intent := chatFileManifest{ChatAttachment: part.ChatAttachment, ReplyTo: part.ReplyTo, ExpectReply: part.ExpectReply}
+	intent := chatFileManifest{ChatAttachment: part.ChatAttachment, ReplyTo: part.ReplyTo, ExpectReply: part.ExpectReply, Question: part.Question}
 	switch data, err := os.ReadFile(manifest); {
 	case err == nil:
 		if strict(data, &prior) != nil || prior != intent || !SameChatTopic(storedTopic, part.Topic) {
@@ -160,6 +166,9 @@ func chatFileReceipt(part ChatFilePart, published bool) (json.RawMessage, error)
 	result := map[string]any{"status": "completed", "messageId": part.MessageID}
 	if published {
 		result["attachment"] = part.ChatAttachment
+		if part.Question != "" {
+			result["questionSha256"] = hash([]byte(part.Question))
+		}
 		if part.Topic != nil {
 			result["topic"] = part.Topic
 		}
@@ -392,13 +401,21 @@ func verifyChatFile(ctx context.Context, body *os.File, attachment ChatAttachmen
 // Keep reply intent in the attachment manifest so mailbox history can still
 // be read by a helper that does not support answering attached questions.
 func chatFileExpectsReply(cfg Config, resource, peer string, note coordinatorNote) bool {
+	requested, _ := chatFileReplyRequest(cfg, resource, peer, note)
+	return requested
+}
+
+func chatFileReplyRequest(cfg Config, resource, peer string, note coordinatorNote) (bool, string) {
 	dir := chatFileDir(cfg, resource, peer, note.MessageID)
 	body, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		return false
+		return false, ""
 	}
 	var manifest chatFileManifest
-	return strict(body, &manifest) == nil && manifest.ExpectReply && manifest.ReplyTo == note.ReplyTo && manifest.ChatAttachment == *note.Attachment
+	if strict(body, &manifest) != nil || !manifest.ExpectReply || manifest.ReplyTo != note.ReplyTo || manifest.ChatAttachment != *note.Attachment {
+		return false, ""
+	}
+	return true, manifest.Question
 }
 
 // ManagedChatAttachmentText reads only the already published body of a

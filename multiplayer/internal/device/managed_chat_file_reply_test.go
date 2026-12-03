@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,11 +17,21 @@ import (
 )
 
 func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
+	t.Run("inline question", func(t *testing.T) { testManagedFileReplySurvivesRestart(t, false) })
+	t.Run("paged question", func(t *testing.T) { testManagedFileReplySurvivesRestart(t, true) })
+}
+
+func testManagedFileReplySurvivesRestart(t *testing.T, paged bool) {
+	t.Helper()
 	pilot := testpilot.Start(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	sender := startPeer(t, ctx, pilot, 0, "alice", nil)
-	receiver := startPeer(t, ctx, pilot, 1, "bob", nil)
+	receiver := startPeerWithConfig(t, ctx, pilot, 1, "bob", func(cfg *Config) {
+		if paged {
+			cfg.managedPageFixtureBytes = 64
+		}
+	})
 	for _, who := range []*pilotPeer{sender, receiver} {
 		who.must(t, ctx, "/tray/login", input{Handle: who.handle}, nil)
 		who.waitOnline(t, ctx)
@@ -56,7 +67,7 @@ func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
 	mustChat(sender, "bind-managed", "", chatInput{As: sender.handle, AllowFrom: receiver.handle,
 		Anchor: sender.run, KeepPaired: true}, nil)
 	mustChat(receiver, "bind-managed", "", chatInput{As: receiver.handle, AllowFrom: sender.handle,
-		Anchor: receiver.run, KeepPaired: true, AnswerMessages: true}, nil)
+		Anchor: receiver.run, KeepPaired: true, AnswerMessages: true, AnswerTextAttachments: paged}, nil)
 	var senderBinding struct{ Token string }
 	mustChat(sender, "connect-managed", "", chatInput{As: sender.handle}, &senderBinding)
 	senderSession, err := sender.agent.getSession(ctx)
@@ -84,8 +95,20 @@ func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
 	setFileAllowance(true)
 	const topic = "Durable reply fixture"
 	var sent struct{ MessageID string }
-	mustChat(sender, "send", senderBinding.Token, chatInput{To: receiver.handle, ID: "durable-file-question",
-		Topic: topic, Text: "Reply with the multibyte sample.", ExpectReply: true}, &sent)
+	expectedTurns := int32(1)
+	if paged {
+		expectedTurns = 3
+		document := "plan=globe" + strings.Repeat(" ", 54) + "count=1300" + strings.Repeat(" ", 54) + "format=repeat"
+		part := &actions.ChatFilePart{
+			ChatAttachment: actions.ChatAttachment{Name: actions.ChatTextAttachmentName, Size: int64(len(document)), SHA256: key(document)},
+			Data:           []byte(document), ExpectReply: true,
+		}
+		mustChat(sender, "file-part", senderBinding.Token, chatInput{To: receiver.handle, ID: "durable-file-question",
+			Topic: topic, File: part}, &sent)
+	} else {
+		mustChat(sender, "send", senderBinding.Token, chatInput{To: receiver.handle, ID: "durable-file-question",
+			Topic: topic, Text: "Reply with the multibyte sample.", ExpectReply: true}, &sent)
+	}
 	loadStages := func() []managedChatFileReply {
 		t.Helper()
 		receiver.agent.mu.Lock()
@@ -104,8 +127,18 @@ func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
 		}
 	}
 	staged := waitForStage(1)[0]
-	if staged.Text != strings.Repeat("🌐", 1300) || receiver.workspaceStarts.Load() != 1 {
+	if staged.Text != strings.Repeat("🌐", 1300) || receiver.workspaceStarts.Load() != expectedTurns {
 		t.Fatal("file stage did not bind the original generated answer")
+	}
+	var pageScope string
+	if paged {
+		receiver.agent.mu.Lock()
+		state := receiver.agent.policy.ManagedChat.clone()
+		receiver.agent.mu.Unlock()
+		pageScope = managedPageScope(receiver.agent.localConfig(receiverSession).StateDir, state)
+		if checkpoints, err := os.ReadDir(pageScope); err != nil || len(checkpoints) != 1 {
+			t.Fatalf("expected one checkpoint while the reply was staged, got %d: %v", len(checkpoints), err)
+		}
 	}
 	config := receiver.agent.cfg
 	restart := func(cfg Config) {
@@ -142,6 +175,11 @@ func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
 		t.Fatal("published attachment changed its bytes")
 	}
 	waitForStage(0)
+	if paged {
+		if checkpoints, err := os.ReadDir(pageScope); err != nil || len(checkpoints) != 0 {
+			t.Fatalf("page checkpoint survived signed publication: %d, %v", len(checkpoints), err)
+		}
+	}
 	var allowanceExhausted bool
 	if err := db.QueryRow(ctx, `SELECT used=max_uses FROM mp_grant_limits WHERE resource=$1 AND grantee=$2 AND action=$3 AND source=''`,
 		ownerChatResource(senderSession), receiverSession.User, actions.ChatFileAction).Scan(&allowanceExhausted); err != nil || !allowanceExhausted {
@@ -161,7 +199,7 @@ func TestManagedFileReplySurvivesHelperRestartBeforePublication(t *testing.T) {
 		Text: "How many globes were in that reply?", ExpectReply: true}, &followUp)
 	var answer struct{ Messages []actions.ChatNote }
 	mustChat(sender, "wait", senderBinding.Token, chatInput{ReplyTo: followUp.MessageID, WaitSeconds: 10}, &answer)
-	if len(answer.Messages) != 1 || answer.Messages[0].Text != "1300" || receiver.workspaceStarts.Load() != 2 {
+	if len(answer.Messages) != 1 || answer.Messages[0].Text != "1300" || receiver.workspaceStarts.Load() != expectedTurns+1 {
 		t.Fatalf("archived context or single generated turn lost after restart: %+v", answer)
 	}
 	mustChat(sender, "wait", senderBinding.Token, chatInput{ReplyTo: sent.MessageID}, &received)

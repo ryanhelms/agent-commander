@@ -37,6 +37,8 @@ func testFriendChatAutomaticAccessAndReplies(t *testing.T, socket string) {
 		who := startPeerWithConfig(t, ctx, p, edge, handle, func(cfg *Config) {
 			if socket != "" {
 				cfg.CommanderSocket = socket
+			} else {
+				cfg.managedPageFixtureBytes = 64
 			}
 		})
 		who.agent.setAutomaticFriendChat(provider)
@@ -149,25 +151,47 @@ func testFriendChatAutomaticAccessAndReplies(t *testing.T, socket string) {
 		send(alice, left, fmt.Sprintf("question-%d", i))
 	}
 	send(alice, second, "second-friend")
-	source := filepath.Join(t.TempDir(), "message.txt")
-	if err := os.WriteFile(source, []byte("Hello from a relay friend."), 0600); err != nil {
+	source := filepath.Join(t.TempDir(), "friend-question.txt")
+	text := fmt.Sprintf("page=00%57s"+"page=01%57s", "", "")
+	if err := os.WriteFile(source, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}
 	const uploadID = "friend-background-upload"
-	if refusal := call(alice, "queue-file", second.Token, chatInput{To: carol.handle, ID: uploadID, UploadPath: source}, nil); refusal != "" {
+	if refusal := call(alice, "queue-file", second.Token, chatInput{
+		To: carol.handle, ID: uploadID, UploadPath: source, Question: "Many pages fixture", ExpectReply: true,
+	}, nil); refusal != "" {
 		t.Fatalf("queue a background upload to a friend: %s", refusal)
 	}
+	var messageID string
 	for {
 		var upload chatUploadProgress
 		if refusal := call(alice, "upload-status", second.Token, chatInput{ID: uploadID}, &upload); refusal != "" {
 			t.Fatal(refusal)
 		}
 		if upload.DeliveryVerified != nil && *upload.DeliveryVerified {
+			messageID = upload.MessageID
 			break
 		}
 		if !wait(ctx, 100*time.Millisecond) {
 			t.Fatalf("background friend upload did not verify: %+v", upload)
 		}
+	}
+
+	if messageID == "" {
+		t.Fatal("verified friend upload did not return its message ID")
+	}
+	for {
+		var reply struct{ Messages []actions.ChatNote }
+		if refusal := call(alice, "wait", second.Token, chatInput{ReplyTo: messageID, WaitSeconds: 3}, &reply); refusal != "" {
+			t.Fatal(refusal)
+		}
+		if len(reply.Messages) == 0 && ctx.Err() == nil {
+			continue
+		}
+		if len(reply.Messages) != 1 || reply.Messages[0].ReplyTo != messageID || reply.Messages[0].Text != "2 pages verified" {
+			t.Fatalf("friend provider did not return one correlated paged answer: %+v", reply)
+		}
+		break
 	}
 
 	alice.must(t, ctx, "/tray/unfriend", input{Handle: bob.handle}, nil)

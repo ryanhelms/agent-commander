@@ -491,7 +491,7 @@ import Testing
         let state = Self.preview()
         state.state.drafts.query = "  build "
         Self.send(state, .search)
-        #expect(state.state.search == .loading && state.state.selection.searchServer == Self.studio)
+        #expect(state.state.search?.load == .loading && state.state.selection.searchServer == Self.studio)
         await Self.settle(state) { state.state.search?.value != nil }
         #expect(state.state.search?.value?.resources.count == 3 && state.state.search?.value?.query == "build")
         let key = TeamsKey.make("host-rack", on: Self.studio)
@@ -521,7 +521,8 @@ import Testing
         #expect(state.content.server(Self.studio)?.policy?.retentionDays == 90 && state.state.notice == "Policy set on studio.")
 
         Self.send(state, .askSuspend("tomas", server: Self.studio))
-        #expect(state.state.selection.confirming == .suspend(handle: "tomas", server: Self.studio))
+        let scope = TeamsAdminScope(server: Self.studio, viewer: "ryan")
+        #expect(state.state.selection.confirming == .suspend(handle: "tomas", scope: scope))
         #expect(state.content.memberRows(on: Self.studio).first { $0.member.handle == "tomas" }?.member.isSuspended == false)
         Self.send(state, .confirm)
         await Self.settle(state) { state.content.server(Self.studio)?.devices.count == 2 }
@@ -819,7 +820,7 @@ import Testing
         content = live.content(model)
         let server = try #require(content.server(home))
         let saved = try #require(server.policy)
-        #expect(server.adminProblem == nil && live.pages.drafts.policy == MultiplayerPolicyDraft(saved))
+        #expect(server.policyRead == .ready && server.rosterRead == .ready && live.pages.drafts.policy == MultiplayerPolicyDraft(saved))
         #expect(server.members.count >= 2 && server.devices.allSatisfy { $0.name == $0.id })
         let other = try #require(content.memberRows(on: home).first { !$0.isYou && !$0.member.isSuspended })
         send(.askSuspend(other.member.handle, server: home), from: TeamsPlace.admin)

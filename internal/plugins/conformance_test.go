@@ -17,7 +17,7 @@ import (
 // one tool, served by this test binary.
 func conformancePackage(t *testing.T, id string) string {
 	return pagePackage(t, id, func(m map[string]any) {
-		m["runtime"].(map[string]any)["env_allow"] = []string{fixtureMode, pluginfixture.BreakVariable}
+		m["runtime"].(map[string]any)["env_allow"] = []string{fixtureMode, pluginfixture.BreakVariable, "GORACE"}
 		m["contributes"].(map[string]any)["tools"] = []any{
 			map[string]any{"mcp_tool": "echo", "id": id + ".echo", "version": 1, "action": "read"},
 		}
@@ -26,7 +26,38 @@ func conformancePackage(t *testing.T, id string) string {
 
 func conformanceEnv(mode string) func() []string {
 	return func() []string {
-		return append(os.Environ(), fixtureMode+"=conformance", pluginfixture.BreakVariable+"="+mode)
+		// The fixture copies this test binary, so under -race the runtime's
+		// exit delay otherwise exceeds the real 500ms shutdown check. Keep
+		// user options, including an explicit later atexit_sleep_ms setting.
+		race := "atexit_sleep_ms=0"
+		if existing := os.Getenv("GORACE"); existing != "" {
+			race += " " + existing
+		}
+		return append(os.Environ(), fixtureMode+"=conformance", pluginfixture.BreakVariable+"="+mode, "GORACE="+race)
+	}
+}
+
+func TestConformanceFixtureRaceEnvironment(t *testing.T) {
+	manifest, err := ReadManifest(conformancePackage(t, "test.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ input, want string }{
+		{"", "atexit_sleep_ms=0"},
+		{"halt_on_error=1 exitcode=66", "atexit_sleep_ms=0 halt_on_error=1 exitcode=66"},
+		{"atexit_sleep_ms=25", "atexit_sleep_ms=0 atexit_sleep_ms=25"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Setenv("GORACE", tc.input)
+			fixture := launch{envAllow: manifest.Runtime.EnvAllow, environ: conformanceEnv("version")}
+			if !slices.Contains(fixture.env(), "GORACE="+tc.want) {
+				t.Fatalf("fixture did not preserve requested race options: %v", fixture.env())
+			}
+			ordinary := launch{environ: conformanceEnv("version")}
+			if slices.ContainsFunc(ordinary.env(), func(entry string) bool { return strings.HasPrefix(entry, "GORACE=") }) {
+				t.Fatal("undeclared GORACE leaked into an ordinary plugin")
+			}
+		})
 	}
 }
 

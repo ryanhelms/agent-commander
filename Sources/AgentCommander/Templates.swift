@@ -184,8 +184,10 @@ extension View {
     /// Scrolls the page until this view shows, once, when it appears: a confirmation or a form that
     /// opened in answer to a press. Eased, or at once with Reduce Motion. `anchor` puts that edge of
     /// a view taller than the window at the same edge of the page.
-    func shellRevealed(_ id: String, anchor: UnitPoint? = nil) -> some View {
-        anchorPreference(key: PageRevealKey.self, value: .bounds) { [PageRevealTarget(id: id, bounds: $0, anchor: anchor)] }
+    func shellRevealed(_ id: String?, anchor: UnitPoint? = nil) -> some View {
+        anchorPreference(key: PageRevealKey.self, value: .bounds) { bounds in
+            id.map { [PageRevealTarget(id: $0, bounds: bounds, anchor: anchor)] } ?? []
+        }
     }
 }
 

@@ -83,6 +83,21 @@ struct NeedsYouReviewHarnessList: View {
     }
 }
 
+private struct NeedsYouRevealProbe: View {
+    let harness: NeedsYouReviewHarness
+    let mounted: () -> Void
+    let revealChanged: (Bool) -> Void
+
+    var body: some View {
+        Button("Resource") {}
+            .onAppear(perform: mounted)
+            .modifier(NeedsYouRowReveal(id: harness.review.returnTo?.id))
+            .onPreferenceChange(PageRevealKey.self) { targets in
+                revealChanged(targets.contains { $0.id == "N-1" })
+            }
+    }
+}
+
 @MainActor @Suite(.serialized) struct NeedsYouReviewFocusTests {
     static let inbox = NeedsYouInbox(items: [
         NeedsYouReviewTests.item("Q-018"),
@@ -140,6 +155,21 @@ struct NeedsYouReviewHarnessList: View {
         }
     }
 
+    @Test func revealingARowKeepsItsMountedControl() async throws {
+        let harness = NeedsYouReviewHarness()
+        var mounts = 0
+        var revealed = false
+        let probe = NeedsYouRevealProbe(harness: harness, mounted: { mounts += 1 }, revealChanged: { revealed = $0 })
+        let window = try await Self.host(probe, width: 1_280)
+        defer { window.close() }
+        try #require(mounts == 1)
+
+        harness.review.open("N-1")
+        harness.review.close(rows: ["N-1"])
+        try #require(try await Self.wait(in: window, upTo: .seconds(10)) { revealed })
+        #expect(mounts == 1)
+    }
+
     @Test(arguments: [700.0, 1_200.0])
     func closingTheReviewGivesTheKeyboardBackToItsRow(_ width: Double) async throws {
         let harness = NeedsYouReviewHarness()
@@ -187,6 +217,41 @@ struct NeedsYouReviewHarnessList: View {
         try Self.pressSpace(in: window)
         _ = try await Self.wait(in: window, upTo: .seconds(10)) { harness.review.isOpen }
         #expect(harness.review.selectedID == "N-1")
+    }
+
+    /// The element with this label in the window's accessibility tree, as assistive apps are given it.
+    static func labelled(_ label: String, in window: NSWindow) -> NSObject? {
+        guard let host = window.contentView else { return nil }
+        // SwiftUI builds its accessibility tree when an assistive client first asks.
+        (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
+                                    with: "AXEnhancedUserInterface" as NSString)
+        var nodes: [MultiplayerAXNode] = []
+        MultiplayerAX.tree(host, into: &nodes)
+        return nodes.first { $0.label == label }?.object
+    }
+
+    /// The preview's 800 pt window with its 224 pt sidebar open leaves the page 576 pt, less than
+    /// the full list's least width (issue #241). The full view still ends inside the page: its bar's
+    /// last control is within the window, not past its trailing edge.
+    @Test func theFullViewFitsAPageNarrowerThanTheList() async throws {
+        let inbox = ShellPreviewState(scenario: .needsYouReview).inbox(answered: [])
+        let id = try #require(inbox.ordered.first?.id)
+        let harness = NeedsYouReviewHarness()
+        let window = try await Self.host(NeedsYouReviewHarnessPage(harness: harness, inbox: inbox), width: 576)
+        defer { window.close() }
+        harness.review.open(id)
+        try await Self.settle(window)
+        #expect(NeedsYouReviewLayout.shown(harness.review.mode, width: 576) == .full)
+        let found = try await Self.wait(in: window, upTo: .seconds(10)) {
+            Self.labelled("Copy link to this request", in: window) != nil
+        }
+        #expect(found)
+        for label in ["Back to Needs you", "Copy link to this request"] {
+            let element = try #require(Self.labelled(label, in: window))
+            let frame = try #require((element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue)
+            #expect(!frame.isEmpty && frame.minX >= window.frame.minX - 0.5 && frame.maxX <= window.frame.maxX + 0.5,
+                    "\(label) at \(frame) lies inside the 576 pt page \(window.frame)")
+        }
     }
 
     @Test func aRowThatLeftGivesTheKeyboardToTheFirstRow() async throws {

@@ -66,7 +66,7 @@ struct ShellInboxCell: View {
                 }
             }
         }
-        .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected))
+        .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected, place: .navigation))
         .shellShortcut(keys.binds ? item.shortcut : nil, modifiers: keys.modifiers)
         .help(keys.help(item.place.title, item.shortcut) ?? item.place.title)
         .accessibilityLabel(isWaiting ? "\(item.place.title), \(item.place.count) waiting" : "\(item.place.title). Nothing is waiting for you")

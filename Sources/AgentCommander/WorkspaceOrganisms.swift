@@ -26,14 +26,14 @@ struct DataTable<Row: Identifiable, Cell: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if carded { table.themePanel() } else { table }
+        if carded { table.themeRegion() } else { table }
     }
 
     private var table: some View {
         VStack(spacing: 0) {
             WeightedRow(weights: weights) {
                 ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                    Text(header).themeType(theme.type.label).foregroundStyle(.theme(\.color.secondary))
+                    Text(theme.style.labelCase.text(header)).themeType(theme.type.label).foregroundStyle(.theme(\.page.headerInk))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -130,6 +130,7 @@ struct CoordinatorSummary: View {
     let run: RunContent
     let open: () -> Void
     let openWorker: (WorkerPresentation) -> Void
+    var details: ProjectRunDetailsButton? = nil
 
     private struct Node: Identifiable {
         let worker: WorkerPresentation
@@ -165,9 +166,12 @@ struct CoordinatorSummary: View {
                     }
                 }
                 .font(.system(size: 12)).foregroundStyle(.inkSecondary)
-                Button(action: open) { Label("Open coordinator", systemImage: "arrow.right") }
-                    .buttonStyle(CapsuleButtonStyle(prominent: true))
-                    .padding(.top, 6)
+                HStack(spacing: Space.s) {
+                    Button(action: open) { Label("Open coordinator", systemImage: "arrow.right") }
+                        .buttonStyle(CapsuleButtonStyle(prominent: true))
+                    if let details { details }
+                }
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Hairline(vertical: true)
@@ -204,7 +208,17 @@ struct CoordinatorRow: View {
     let run: RunContent
     let open: () -> Void
 
+    var details: ProjectRunDetailsButton? = nil
+
     var body: some View {
+        HStack(spacing: Space.s) {
+            coordinator
+            if let details { details }
+        }
+        .padding(.trailing, 24)
+    }
+
+    private var coordinator: some View {
         Button(action: open) {
             HStack(spacing: 14) {
                 IconTile(symbol: "square.stack.3d.up")
@@ -223,7 +237,7 @@ struct CoordinatorRow: View {
                 }
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.inkSecondary)
             }
-            .padding(.horizontal, 24).padding(.vertical, 16)
+            .padding(.leading, 24).padding(.vertical, 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

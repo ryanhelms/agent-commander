@@ -24,6 +24,12 @@ struct NewRunProject: Equatable {
     let id: String?
     let name: String
     let path: String
+
+    /// The same project: the same catalog ID, or the same directory where neither has an ID.
+    func isSame(as other: NewRunProject) -> Bool {
+        if let id, let otherID = other.id { return id == otherID }
+        return id == nil && other.id == nil && path == other.path
+    }
 }
 
 struct NewRunDraft: Equatable {
@@ -32,6 +38,11 @@ struct NewRunDraft: Equatable {
     var task = ""
     /// The project the form was opened from. Nil lets the person choose a directory.
     var project: NewRunProject? = nil
+    /// The harness chosen for the run. Claude Code until the person chooses a plugin's harness.
+    var harness = RunSetupCapabilities.coordinatorHarness
+    /// The operation ID of the fields as last written, so a retry after the person left and came
+    /// back is the same operation. Nil until something is written.
+    var operationID: String? = nil
 }
 
 /// The form's initial draft and capability overrides for one window. The mounted form
@@ -40,6 +51,10 @@ struct NewRunDraft: Equatable {
 final class AgentsNewRunSession: WindowSession {
     var draft = NewRunDraft()
     var capabilities = RunSetupCapabilities()
+    var newRunDraftEndpoint: String?
+    var newRunDraftIsWritten = false
+    var newRunFormID = 0
+    var newRunDraftRevision = 0
 }
 
 /// Assembles the form from the window's current service, actions, and navigation state.
@@ -64,28 +79,31 @@ struct AgentsNewRun {
     }
 
     func compose(in project: ProjectEntry? = nil) {
+        guard !ui.composingRun else { return }
         if let project {
-            state.draft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
+            ui.composeRun(NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path)), endpoint: endpoint)
         } else {
-            // The last directory used is this Mac's. It is no default for a headless host's service.
-            let recent = sessions?.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
-            state.draft = NewRunDraft(path: content.selected?.path ?? recent ?? "")
+            let recent = endpoint == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
+            ui.composeRun(NewRunDraft(path: content.selected?.path ?? recent ?? ""), endpoint: endpoint)
         }
-        ui.composingRun = true
     }
 
-    /// An older service opens the run form on the directory chosen in Open folder.
     func openLegacyFolder(_ path: String) {
         ui.shellPlace = LiveShell.wall
-        state.draft = NewRunDraft(path: path)
-        ui.composingRun = true
+        ui.composeRun(NewRunDraft(path: path), endpoint: endpoint, directory: true)
+    }
+
+    private var endpoint: String? { sessions?.hosts?.entries.first(where: \.isInUse)?.destination }
+
+    private func requireCurrentForm(_ form: Int) throws {
+        guard ui.showsNewRunForm(form, on: endpoint) else { throw CancellationError() }
     }
 
     var view: NewRunView {
         let harnesses = sessions?.harnesses
+        let form = ui.newRunFormID
         var setup = state.capabilities
         if setup.harnesses == nil { setup.harnesses = harnesses?.runHarnesses }
-        // On a headless host's service the run is on that host, and so is its directory.
         if let host = sessions?.hosts?.serviceName {
             setup.typedDirectoryHost = host
             setup.localHostName = host
@@ -93,33 +111,33 @@ struct AgentsNewRun {
         return NewRunView(connection: content.connection, draft: state.draft, projectName: content.selected?.project,
                           capabilities: setup,
                           create: { path, task, title, key in
+                              try requireCurrentForm(form)
                               try await actions.createRun(path, task, title, key)
-                              showStartedRun()
+                              showStartedRun(form)
                           },
-                          // Cancel returns to the wall or project where the form was opened.
-                          cancel: { ui.composingRun = false },
+                          cancel: { ui.finishNewRun(form: form) },
                           signIn: harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
-                          createInProject: createInProject,
+                          createInProject: createInProject(form),
                           createWithHarness: actions.createRunWithHarness.map { create in
                               { run in
+                                  try requireCurrentForm(form)
                                   try await create(run)
-                                  showStartedRun()
+                                  showStartedRun(form)
                               }
-                          })
+                          }, keep: { ui.keepNewRunDraft($0, form: form) })
     }
 
-    private var createInProject: (@MainActor (String, String, String?, String) async throws -> Void)? {
+    private func createInProject(_ form: Int) -> (@MainActor (String, String, String?, String) async throws -> Void)? {
         guard let create = actions.createRunInProject else { return nil }
-        let start: @MainActor (String, String, String?, String) async throws -> Void = { projectID, task, title, key in
+        return { projectID, task, title, key in
+            try requireCurrentForm(form)
             try await create(projectID, task, title, key)
-            showStartedRun()
+            showStartedRun(form)
         }
-        return start
     }
 
-    /// The service selected the started run. Show its wall with no pending worker zoom.
-    private func showStartedRun() {
-        ui.composingRun = false
+    private func showStartedRun(_ form: Int) {
+        guard ui.finishNewRun(form: form) else { return }
         ui.shellPlace = LiveShell.wall
         ui.zoomedRemoteWorkerID = nil
         ui.zoomAfterSelection = nil
@@ -246,6 +264,9 @@ struct NewRunView: View {
     var createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
                                       _ operationID: String) async throws -> Void)? = nil
     let cancel: () -> Void
+    /// Takes the fields each time one changes, so the window can keep them while the person is
+    /// elsewhere. Nil keeps nothing.
+    var keep: ((NewRunDraft) -> Void)? = nil
     /// Opens a harness's own sign-in. Nil leaves the gate without a button.
     var signIn: ((String) -> Void)? = nil
     /// Starts the run with a harness other than Claude Code: Codex or a plugin's. Nil offers Claude
@@ -254,15 +275,19 @@ struct NewRunView: View {
     /// The project the form was opened from. Its folder is fixed.
     private let project: NewRunProject?
     /// The harness the run starts with. Claude Code until the person chooses a plugin's harness.
-    @State private var harnessID = RunSetupCapabilities.coordinatorHarness
+    @State private var harnessID: String
 
     @State private var title: String
     @State private var path: String
     @State private var task: String
-    @State private var key = UUID().uuidString
+    @State private var key: String
     @State private var busy = false
     @State private var message: String?
     @FocusState private var focus: Field?
+    @Environment(\.theme) private var theme
+
+    /// An open page region puts the setup and its preview on the same reading surface.
+    private var hasOpenRegions: Bool { theme.page.regionEdge.opacity == 0 }
 
     init(connection: ServiceConnection.State, draft: NewRunDraft, projectName: String?,
          capabilities: RunSetupCapabilities = RunSetupCapabilities(),
@@ -270,7 +295,9 @@ struct NewRunView: View {
          cancel: @escaping () -> Void, signIn: ((String) -> Void)? = nil,
          createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
                                        _ operationID: String) async throws -> Void)? = nil,
-         createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil) {
+         createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil,
+         keep: ((NewRunDraft) -> Void)? = nil) {
+        self.keep = keep
         self.signIn = signIn
         self.createWithHarness = createWithHarness
         self.connection = connection
@@ -284,6 +311,8 @@ struct NewRunView: View {
         // A project's own folder, never the directory of whichever run was open.
         _path = State(initialValue: draft.project?.path ?? draft.path)
         _task = State(initialValue: draft.task)
+        _harnessID = State(initialValue: draft.harness)
+        _key = State(initialValue: draft.operationID ?? UUID().uuidString)
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -359,12 +388,11 @@ struct NewRunView: View {
         } footer: {
             footer
         }
-        .onChange(of: title) { _, _ in key = UUID().uuidString }
-        .onChange(of: task) { _, _ in key = UUID().uuidString }
-        .onChange(of: path) { _, _ in key = UUID().uuidString }
-        // Another coordinator is another run: a retry keeps its key only while nothing in the
-        // draft, the harness included, has changed.
-        .onChange(of: harnessID) { _, _ in key = UUID().uuidString }
+        .onChange(of: title) { _, _ in edited() }
+        .onChange(of: task) { _, _ in edited() }
+        .onChange(of: path) { _, _ in edited() }
+        // The harness is part of the start request, so choosing another is a new operation too.
+        .onChange(of: harnessID) { _, _ in edited() }
         .onAppear { if capabilities.showsTaskEditor { focus = .task } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Start a coordinator run")
@@ -380,13 +408,18 @@ struct NewRunView: View {
         return "Choose the project directory and describe the task for the coordinator."
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Kicker(text: projectName.map { "\($0) / Runs" } ?? "Runs")
-            Text("Start a coordinator run").font(TypeRole.pageTitle).tracking(-1.1)
-                .foregroundStyle(Palette.foreground).accessibilityAddTraits(.isHeader)
-            Text(headerText)
-                .font(TypeRole.body).foregroundStyle(.inkSecondary)
+    @ViewBuilder private var header: some View {
+        if hasOpenRegions {
+            PageHeader(crumbs: projectName.map { [$0, "Runs"] } ?? ["Runs"],
+                       title: "Start a coordinator run", subtitle: headerText) {}
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Kicker(text: projectName.map { "\($0) / Runs" } ?? "Runs")
+                Text("Start a coordinator run").font(TypeRole.pageTitle).tracking(-1.1)
+                    .foregroundStyle(Palette.foreground).accessibilityAddTraits(.isHeader)
+                Text(headerText)
+                    .font(TypeRole.body).foregroundStyle(.inkSecondary)
+            }
         }
     }
 
@@ -503,8 +536,23 @@ struct NewRunView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text).font(TypeRole.section).tracking(-0.4).foregroundStyle(Palette.foreground)
-            .accessibilityAddTraits(.isHeader)
+        sectionText(text).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func sectionText(_ text: String) -> some View {
+        if hasOpenRegions {
+            Text(text).themeType(theme.pageType.sectionTitle).foregroundStyle(.theme(\.color.foreground))
+        } else {
+            Text(text).font(TypeRole.section).tracking(-0.4).foregroundStyle(Palette.foreground)
+        }
+    }
+
+    @ViewBuilder private func previewLabel(_ label: String) -> some View {
+        if theme.style.labelCase == .sentence {
+            Text(label).themeType(theme.type.label).foregroundStyle(.theme(\.color.secondary))
+        } else {
+            Kicker(text: label)
+        }
     }
 
     /// The run's directory, in one of three forms.
@@ -567,6 +615,23 @@ struct NewRunView: View {
     }
 
     private var aside: some View {
+        previewRegion
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Run preview")
+    }
+
+    @ViewBuilder private var previewRegion: some View {
+        if hasOpenRegions {
+            preview.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            preview
+                .padding(.horizontal, 25).padding(.vertical, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panelSurface()
+        }
+    }
+
+    private var preview: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.triangle.branch")
@@ -576,9 +641,8 @@ struct NewRunView: View {
                     .overlay { RoundedRectangle(cornerRadius: Radius.avatar).strokeBorder(.inkHairline) }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Kicker(text: "Run preview")
-                    Text(previewTitle).font(TypeRole.section).tracking(-0.4)
-                        .foregroundStyle(Palette.foreground).lineLimit(2)
+                    previewLabel("Run preview")
+                    sectionText(previewTitle).lineLimit(2)
                 }
             }
             // Section rhythm from the concept card: 33 pt row pitch, 59 pt host pitch, and wider
@@ -590,7 +654,7 @@ struct NewRunView: View {
                 }
             }
             Hairline().padding(.top, 26).padding(.bottom, 25)
-            Kicker(text: "Host availability")
+            previewLabel("Host availability")
             VStack(spacing: 21) {
                 localHostRow
                 ForEach(capabilities.remoteHosts) { host in
@@ -602,7 +666,7 @@ struct NewRunView: View {
             if let delegation = capabilities.delegation {
                 let shape = RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
                 Hairline().padding(.top, 24).padding(.bottom, 25)
-                Kicker(text: "Delegation")
+                previewLabel("Delegation")
                 HStack(alignment: .top, spacing: 11) {
                     Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Palette.working).padding(.top, 2)
@@ -624,11 +688,6 @@ struct NewRunView: View {
                     .padding(.top, 22)
             }
         }
-        .padding(.horizontal, 25).padding(.vertical, 28)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panelSurface()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Run preview")
     }
 
     private var localHostRow: some View {
@@ -680,6 +739,14 @@ struct NewRunView: View {
     }
 
     // MARK: Intents
+
+    /// Something the start request carries changed (name, task, directory or harness): what is
+    /// sent next is a new operation, and the window keeps the fields. Sending the same fields
+    /// again keeps the operation ID, so a retry is the same operation.
+    private func edited() {
+        key = UUID().uuidString
+        keep?(NewRunDraft(title: title, path: path, task: task, project: project, harness: harnessID, operationID: key))
+    }
 
     private func start() {
         guard canStart, let runPath = runPath else { return }
@@ -789,5 +856,100 @@ struct RunHarnessGateRow: View {
         .contentShape(Rectangle())
         .help(RunSetupCapabilities.unavailableReason(harness)
               ?? (harness.plugin.map { "\(harness.name) is contributed by the plugin \($0)." } ?? ""))
+    }
+}
+
+@MainActor extension CockpitPresentationState {
+    private var runDraftState: AgentsNewRunSession { SystemPlugins.newRunSession(for: self) }
+    var newRunDraft: NewRunDraft {
+        get { runDraftState.draft }
+        set { runDraftState.draft = newValue }
+    }
+    var newRunDraftEndpoint: String? {
+        get { runDraftState.newRunDraftEndpoint }
+        set { runDraftState.newRunDraftEndpoint = newValue }
+    }
+    var newRunDraftIsWritten: Bool {
+        get { runDraftState.newRunDraftIsWritten }
+        set { runDraftState.newRunDraftIsWritten = newValue }
+    }
+    var newRunFormID: Int {
+        get { runDraftState.newRunFormID }
+        set { runDraftState.newRunFormID = newValue }
+    }
+    var newRunDraftRevision: Int {
+        get { runDraftState.newRunDraftRevision }
+        set { runDraftState.newRunDraftRevision = newValue }
+    }
+
+    /// Opens the run form. Fields the person wrote earlier come back when the form opens for the
+    /// same service and the same project (or, both times, for no project). Any other service or
+    /// project gets `fresh`, and the earlier fields are dropped: they are never shown or sent there.
+    /// `endpoint` is the destination of the host in use, nil for this Mac.
+    /// `directory` is true when the person has just named `fresh`'s directory (Open folder on a
+    /// service with no catalog). That directory is then the project: the kept fields come back
+    /// only when they are for the same directory. Without it, a form with no project keeps its
+    /// fields whatever directory `fresh` suggests.
+    func composeRun(_ fresh: NewRunDraft, endpoint: String?, directory: Bool = false) {
+        defer { composingRun = true }
+        let kept = newRunDraft
+        let sameProject: Bool
+        switch (kept.project, fresh.project) {
+        case (nil, nil): sameProject = !directory || kept.path == fresh.path
+        case (let old?, let new?): sameProject = old.isSame(as: new)
+        default: sameProject = false
+        }
+        guard newRunDraftIsWritten, newRunDraftEndpoint == endpoint, sameProject else {
+            // A new form number: a start still in flight for the earlier fields cannot write to,
+            // close or clear these.
+            newRunDraft = fresh
+            newRunDraftEndpoint = endpoint
+            newRunDraftIsWritten = false
+            newRunFormID += 1
+            newRunDraftRevision += 1
+            return
+        }
+        // The project as it is recorded now, with what the person wrote.
+        newRunDraft.project = fresh.project
+        if newRunDraft != kept { newRunDraftRevision += 1 }
+    }
+
+    /// Whether `form` is the form showing now and the service in use is still the one it was
+    /// opened for. A start is sent only while this holds.
+    func showsNewRunForm(_ form: Int, on endpoint: String?) -> Bool {
+        composingRun && form == newRunFormID && newRunDraftEndpoint == endpoint
+    }
+
+    /// Keeps what the form holds now. Fields from an earlier form, or of another project than
+    /// the form's, are not taken.
+    func keepNewRunDraft(_ draft: NewRunDraft, form: Int) {
+        guard form == newRunFormID, draft.project == newRunDraft.project else { return }
+        newRunDraft = draft
+        newRunDraftIsWritten = true
+    }
+
+    /// The form's run started or the person cancelled it: the form closes and opens clean next
+    /// time. False, and nothing changes, when `form` is an earlier form than the one held now.
+    @discardableResult func finishNewRun(form: Int) -> Bool {
+        guard form == newRunFormID else { return false }
+        composingRun = false
+        discardNewRunDraft()
+        return true
+    }
+
+    /// The app now talks to another service. The form closes and its fields are dropped: they
+    /// name a directory or a project of the service the form was opened for.
+    func serviceEndpointChanged() {
+        composingRun = false
+        discardNewRunDraft()
+    }
+
+    /// Drops the fields. The form opens clean next time.
+    func discardNewRunDraft() {
+        newRunDraft = NewRunDraft()
+        newRunDraftEndpoint = nil
+        newRunDraftIsWritten = false
+        newRunFormID += 1
+        newRunDraftRevision += 1
     }
 }

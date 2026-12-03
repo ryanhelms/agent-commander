@@ -1468,4 +1468,80 @@ func TestManagedThrottleDoesNotBlockIndependentTopic(t *testing.T) {
 		t.Fatalf("expected one retry and one turn per other question, got %d turns", got)
 	}
 	t.Log("an independent topic answered during backoff, and restart preserved the retry and same-topic ordering")
+
+	// Set up the boundary directly so the fixture needs no extra provider
+	// turns or larger messages to exercise a partially used window.
+	exhausted := func() managedChat {
+		t.Helper()
+		ryan.agent.managedChatMu.Lock()
+		defer ryan.agent.managedChatMu.Unlock()
+		ryan.agent.mu.Lock()
+		receiver := ryan.agent.policy.ManagedChat.clone()
+		session := ryan.agent.creds.Session
+		ryan.agent.mu.Unlock()
+		if receiver.After == "" || len(receiver.Pending) != 0 || len(receiver.Retries) != 0 {
+			t.Fatalf("previous replies did not settle: %+v", receiver)
+		}
+		receiver.TurnsSettled = managedChatTurnLimit
+		if err := ryan.agent.setManagedChat(session, &receiver); err != nil {
+			t.Fatal(err)
+		}
+		return receiver
+	}()
+	last := send("allowance-spent", topic, "Can you answer this question in the next window?")
+	status := waitReply(last, topic)
+	if !status.DeliveryOnly || status.Text != managedChatAllowanceReview {
+		t.Fatalf("missing delivery-only allowance status: %+v", status)
+	}
+	var reader struct{ Token string }
+	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &reader)
+	for end := time.Now().Add(10 * time.Second); ; {
+		must(ryan, "message-status", reader.Token, chatInput{MessageID: status.MessageID}, &proof)
+		if proof.DeliveryVerified && proof.InboxID == status.ID {
+			break
+		}
+		if time.Now().After(end) || !wait(ctx, 50*time.Millisecond) {
+			t.Fatalf("allowance status did not reach a signed mailbox commit: %+v", proof)
+		}
+	}
+	must(nick, "message-status", sender.Token, chatInput{MessageID: last}, &proof)
+	if !proof.DeliveryVerified || proof.InboxID == "" {
+		t.Fatalf("original question did not reach the owner Inbox: %+v", proof)
+	}
+	originalInboxID := proof.InboxID
+
+	// Simulate interruption between publishing the status and persisting
+	// the new mailbox cursor, then restart the reporting helper.
+	ryan.agent.Close()
+	ryan.agent.mu.Lock()
+	session := ryan.agent.creds.Session
+	ryan.agent.mu.Unlock()
+	if err := ryan.agent.setManagedChat(session, &exhausted); err != nil {
+		t.Fatal(err)
+	}
+	newHelper, err = New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(newHelper.Close)
+	ryan.agent, ryan.api = newHelper, newHelper.Handler()
+	ryan.waitOnline(t, ctx)
+	for end := time.Now().Add(10 * time.Second); ; {
+		ryan.agent.mu.Lock()
+		settled := ryan.agent.policy.ManagedChat.After
+		ryan.agent.mu.Unlock()
+		if settled == originalInboxID {
+			break
+		}
+		if time.Now().After(end) || !wait(ctx, 50*time.Millisecond) {
+			t.Fatal("replayed status did not settle the original question")
+		}
+	}
+	if again := waitReply(last, topic); again.ID != status.ID {
+		t.Fatalf("allowance replay changed its status identity: %+v", again)
+	}
+	if got := ryan.workspaceStarts.Load(); got != 4 {
+		t.Fatalf("allowance status reserved a provider turn: %d starts", got)
+	}
+	t.Log("an exhausted receiver returned one correlated signed status without another provider turn, including after restart")
 }

@@ -93,6 +93,7 @@ struct NetworkPagesContent {
         var friendRequests: [MultiplayerIncoming] = []
         var grants: [MultiplayerGrant] = []
         var resources: [MultiplayerResource] = []
+        var sharedViewer: NetworkThreadViewer? = nil
         var directory: [MultiplayerDirectoryEntry] = []
         var approvals: [MultiplayerApproval] = []
         var incomingAccess: [MultiplayerAccessRequest] = []
@@ -113,6 +114,13 @@ struct NetworkPagesContent {
     var now = Date()
     /// The network model's route. The open server, approval, hand-off, thread, audit and fan-out are read from it.
     var route = MultiplayerTrayRoute.home
+    /// The approval a link named, while the window still looks for it or has found nothing.
+    var linkedApproval: NetworkLinkedApproval? = nil
+    /// The hand-off a link named, while the route still names it (NetworkHandoffLink.swift).
+    var linkedHandoff: NetworkLinkedHandoff? = nil
+    var linkedThread: NetworkLinkedThread? = nil
+    var linkedFanout: NetworkLinkedFanout? = nil
+    var linkedAudit: NetworkLinkedAudit? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]
@@ -199,6 +207,13 @@ struct NetworkPagesContent {
 
     func entry(_ resource: String, on server: String) -> MultiplayerDirectoryEntry? {
         self.server(server)?.directory.first { $0.id == resource }
+    }
+
+    func auditLink(resource: String, on server: String) -> NetworkAuditLink? {
+        guard let listed = self.server(server), listed.isOnline,
+              listed.resources.contains(where: { $0.id == resource }) ||
+                listed.directory.contains(where: { $0.id == resource }) else { return nil }
+        return NetworkAuditLink(server: server, resource: resource)
     }
 
     /// A resource's name on a server, yours or a friend's; its ID when neither list names it.
@@ -307,6 +322,20 @@ struct NetworkPagesContent {
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
     }
 
+    /// A unique sent row of the named relay, and its own comparator.
+    func listedFanout(_ target: NetworkFanoutTarget) -> MultiplayerFanout? {
+        guard let server = server(target.server), server.isOnline else { return nil }
+        let matches = fanoutRows.filter { $0.id == target.rowID }
+        guard matches.count == 1, matches.first?.server == target.server, matches.first?.request == target.request else { return nil }
+        return server.fanouts.first { $0.request == target.request }
+    }
+
+    func currentFanoutChild(_ child: String, in target: NetworkFanoutTarget) -> MultiplayerFanoutChild? {
+        guard NetworkFanoutTarget(route: route) == target, let fanout = listedFanout(target) else { return nil }
+        let matches = fanout.children.filter { $0.id == child }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     /// Every request you sent that has a thread: hand-offs, reviews and each fan-out answer.
     var threadRows: [NetworkWorkRow] {
         if let threads { return Self.rows(threads: threads, in: self) }
@@ -322,6 +351,15 @@ struct NetworkPagesContent {
             }
         }
         return (workRows + answers).sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
+    }
+
+    /// Only a unique row on the named, online server can open its thread.
+    func listedThread(_ target: NetworkThreadTarget) -> NetworkWorkRow? {
+        guard server(target.server)?.isOnline == true else { return nil }
+        let rows = threadRows.filter { $0.id == target.rowID }
+        guard rows.count == 1, let row = rows.first,
+              row.server == target.server, row.request == target.request else { return nil }
+        return row
     }
 
     /// The network's own list of threads as rows: sent and received, consults included, newest first.
@@ -628,12 +666,69 @@ struct NetworkSharedRow: Identifiable, Equatable {
 
 // MARK: - Selection, drafts, actions
 
+extension MultiplayerSharePage {
+    var isFanout: Bool {
+        switch self {
+        case .fanout, .compare: true
+        default: false
+        }
+    }
+}
+
+/// A sent fan-out is identified by its relay and request together.
+struct NetworkFanoutTarget: Equatable, Sendable {
+    let server: String
+    let request: String
+
+    init(server: String, request: String) {
+        self.server = server
+        self.request = request
+    }
+
+    init?(route: MultiplayerTrayRoute) {
+        guard case .share(let server, .compare(let request)) = route else { return nil }
+        self.init(server: server, request: request)
+    }
+
+    var rowID: String { "\(server)/\(request)" }
+}
+
+/// A thread is addressed by both its server and its request.
+struct NetworkThreadTarget: Equatable, Sendable {
+    let server: String
+    let request: String
+
+    init(server: String, request: String) {
+        self.server = server
+        self.request = request
+    }
+
+    init?(route: MultiplayerTrayRoute) {
+        guard case .share(let server, .thread(let request, _)) = route else { return nil }
+        self.init(server: server, request: request)
+    }
+
+    var rowID: String { "\(server)/\(request)" }
+}
+
+/// A friend as listed on one server. A handle alone cannot identify a People row.
+struct NetworkFriendTarget: Equatable, Sendable {
+    let server: String
+    let handle: String
+
+    var rowID: String { "\(server.utf8.count):\(server)\(handle)" }
+}
+
 /// The selections that have no route in the network model.
 struct NetworkPagesSelection: Equatable {
-    /// `server/resource` of the directory entry in the inspector.
-    var directory: String? = nil
-    /// `server/resource` of your resource in the inspector.
+    /// The exact offer in the Directory review.
+    var directory: NetworkDirectoryTarget? = nil
+    var directoryReview = NetworkApprovalReviewState()
+    /// `server/resource` of your resource in review, scoped to the account that listed it.
     var shared: String? = nil
+    var sharedViewer: NetworkThreadViewer? = nil
+    var linkedGrant: NetworkLinkedGrant? = nil
+    var sharedReview = NetworkApprovalReviewState()
     /// The server the grant sheet is open on. Nil while it is closed.
     var grant: String? = nil
     /// The artifact waiting for its confirmation, with the checkout chosen for it.
@@ -642,10 +737,23 @@ struct NetworkPagesSelection: Equatable {
     var access: String? = nil
     /// The friend request in the inspector, as its row's ID.
     var friend: String? = nil
+    /// A friend in review, separate from the ID of an incoming friend request.
+    var person: NetworkFriendTarget? = nil
+    /// A cold link gives the ordinary People read time to arrive.
+    var lookingForPerson = false
+    var personReview = NetworkApprovalReviewState()
     /// The composer open on the page. Nil while none is.
     var composer: NetworkComposer? = nil
     /// The grant waiting for its second press before it is revoked, as `server/grant`.
     var revoking: String? = nil
+    /// How each approval's review is shown, and the row a closed review hands the keyboard to
+    /// (NetworkApprovalReview.swift).
+    var approvalReview = NetworkApprovalReviewState()
+    /// The same for the Hand-offs review, by the sent request's row (`server/request`).
+    var handoffReview = NetworkApprovalReviewState()
+    /// The same for Threads, keyed by the exact row on its server.
+    var threadReview = NetworkApprovalReviewState()
+    var fanoutReview = NetworkApprovalReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.
@@ -817,12 +925,15 @@ struct NetworkPagesActions {
     // Threads and audit
     var openThread: (_ request: String, _ title: String, _ server: String) -> Void = { _, _, _ in }
     var postComment: () -> Void = {}
+    var refreshThread: (NetworkThreadTarget) -> Void = { _ in }
+    var postThreadComment: (NetworkThreadTarget) -> Void = { _ in }
     var openAudit: (_ resource: String, _ server: String) -> Void = { _, _ in }
     var reload: () -> Void = {}
 
     // Fan-out
     var openFanout: (String, String) -> Void = { _, _ in }
     var chooseWinner: (_ child: String, _ request: String, _ server: String) -> Void = { _, _, _ in }
+    var openFanoutChildThread: (_ child: String, _ target: NetworkFanoutTarget) -> Void = { _, _ in }
     var startFanout: (String) -> Void = { _ in }
     var toggleFanoutTarget: (String) -> Void = { _ in }
     var sendFanout: () -> Void = {}
@@ -860,6 +971,10 @@ struct NetworkPages {
     var grantHost: ((_ server: String) -> AnyView)? = nil
     /// The network model's own host for a composer. Nil where composers aren't offered.
     var composerHost: ((NetworkComposer) -> AnyView)? = nil
+    /// The keyboard focus of the window that draws the pages: the live shell hands its own down.
+    /// Nil where a page is drawn alone (a preview, a render or a test); a page that binds leaves
+    /// then keeps a holder of its own (`WindowFocusHolder`).
+    var focus: WindowFocus? = nil
 }
 
 // MARK: - The action boundary

@@ -314,14 +314,16 @@ final class TeamsPreviewState {
         case TeamsPlace.directory?:
             state.drafts.query = "swift"
             state.selection.searchServer = TeamsSample.studio
-            state.search = .loaded(TeamsSample.search("swift"))
+            let viewer = TeamsSample.content.handle(on: TeamsSample.studio)
+            let request = TeamsSearchRequest(server: TeamsSample.studio, viewer: viewer, query: "swift")
+            state.search = TeamsSearchState(request: request, load: .loaded(TeamsSample.search("swift")))
             state.selection.hit = TeamsKey.make("res-mira-claude", on: TeamsSample.studio)
         default:
             break
         }
         // The policy draft starts from the saved policy, as it does when Admin is opened.
-        state.selection.adminServer = TeamsSample.studio
-        state.drafts.policy = MultiplayerPolicyDraft(TeamsSample.policy)
+        let studio = TeamsSample.content.server(TeamsSample.studio)
+        if let studio, let scope = studio.adminScope { state.chooseAdmin(scope, saved: studio.policy) }
     }
 
     convenience init(scenario: DesignPreviewScenario) {
@@ -595,9 +597,9 @@ final class TeamsPreviewState {
             }
             return .done(id: draft.item, server: draft.server, message: message)
         }
-        actions.search = { [self] query, _ in
+        actions.search = { [self] request in
             await pause()
-            return .loaded(TeamsSample.search(query))
+            return .loaded(TeamsSample.search(request.query))
         }
         actions.endorse = { [self] resource, skill, server in
             await pause()
@@ -610,8 +612,9 @@ final class TeamsPreviewState {
             state.drafts.policy = MultiplayerPolicyDraft(policy)
             return .done(id: "policy", server: server, message: "Policy set on \(content.serverName(server)).")
         }
-        actions.setSuspended = { [self] handle, server, suspended in
+        actions.setSuspended = { [self] handle, scope, suspended in
             await pause()
+            let server = scope.server
             update(server) { found in
                 guard let index = found.members.firstIndex(where: { $0.handle == handle }) else { return }
                 found.members[index].isSuspended = suspended
@@ -622,8 +625,9 @@ final class TeamsPreviewState {
             return .done(id: handle, server: server,
                          message: suspended ? "\(handle) is suspended on \(name)." : "\(handle) can use \(name) again.")
         }
-        actions.revokeDevice = { [self] device, server in
+        actions.revokeDevice = { [self] device, scope in
             await pause()
+            let server = scope.server
             let name = content.server(server)?.devices.first { $0.id == device }?.name ?? device
             update(server) { $0.devices.removeAll { $0.id == device } }
             return .done(id: device, server: server, message: "\(name) is signed out of \(content.serverName(server)).")

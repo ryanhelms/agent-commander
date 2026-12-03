@@ -79,13 +79,15 @@ enum ThemeRole {
     private static func ink(_ role: KeyPath<Theme, ThemeColor> & Sendable) -> Color { Color(ThemeRoleInk(role: role)) }
     private static func type(_ role: KeyPath<Theme, ThemeFont> & Sendable) -> ThemeRoleType { ThemeRoleType(role: role) }
 
-    // DESIGN.md section 2 "Colour": the fourteen roles every theme has.
+    // DESIGN.md section 2 "Colour": roles every theme has.
     static let panel = ink(\.color.panel)
     static let well = ink(\.color.well)
     static let border = ink(\.color.border)
     static let hair = ink(\.color.hair)
     static let foreground = ink(\.color.foreground)
     static let secondary = ink(\.color.secondary)
+    /// Crumbs, group names and quiet counts. Increase Contrast draws it as `secondary`.
+    static let tertiary = ink(\.color.tertiary)
     static let focus = ink(\.color.focus)
     static let working = ink(\.color.working)
     static let attention = ink(\.color.attention)
