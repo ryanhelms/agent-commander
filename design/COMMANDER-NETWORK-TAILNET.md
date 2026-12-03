@@ -53,14 +53,17 @@ The device agent owns the tailnet adapter. It runs the local `tailscale` CLI (fo
 | Verb | Input | Returns |
 | --- | --- | --- |
 | `tailnet-status` | none | Whether the CLI exists; the backend state (`Running`, `NeedsLogin`, `Stopped`, …); the tailnet name and MagicDNS suffix; this node's name and addresses; a pending browser login URL. |
-| `tailnet-join` | `loginServer` (HTTPS URL), and optionally `authKey` and `hostname` | Starts `tailscale login --login-server …`. With an auth key the CLI reads it from a 0600 file that is removed afterwards. Without one, the verb waits for the login URL, opens it in the system browser and returns it. It refuses when this Mac is already running on a tailnet, so it never switches the user's network by surprise. |
+| `tailnet-join` | `loginServer` (HTTPS URL), and optionally `authKey` and `hostname` | Without an auth key, starts `tailscale login --login-server …`, waits for the login URL, opens it in the system browser and returns it. A nonempty auth key is temporarily refused before starting the CLI; use browser login until a secure key handoff is verified. Browser login refuses when this Mac is already running on a tailnet. |
 | `tailnet-relays` | optionally `tag` (default `tag:relay`) | Peers that carry the tag, with their MagicDNS name, addresses, online state, the relay URL `https://<name>` and whether that URL is already in the server list. |
 
 Adding a listed relay is the existing flow: the tray calls `server-probe` with the listed URL, shows the TLS fingerprint and calls `server-add` with the confirmed pin. Discovery never trusts a pin on its own.
 
-The key file is currently created in the configurable device state directory;
-a crash can leave it there, including when that directory is inside a checkout.
-This remains an open migration issue. Offline probes with synthetic data tested
+Earlier versions created a key file in the configurable device state directory;
+a crash could leave it there, including inside a checkout. This version refuses
+nonempty auth-key login before running the CLI or writing a key file. It does
+not automatically fall back to browser login, remove old files, or change older
+binaries. Existing orphaned key files need a separate identity-checked cleanup.
+Offline probes with synthetic data tested
 Tailscale 1.104.2 on macOS arm64 and the [official Linux arm64 container](https://github.com/tailscale/tailscale/pkgs/container/tailscale/1419784800?tag=v1.104.2): both
 read an inherited `file:/dev/fd/3` and sent the value to an isolated fake local
 API. The macOS CLI ran under a sandbox allowing only that Unix socket; the Linux
@@ -71,11 +74,13 @@ requests with unexpected nonempty key data; the descriptor's later reuse was
 not identified. These tests do not prove successful login or safe failure when
 the descriptor is lost. Replacing the file requires a verified handoff, output
 suppression or safe redaction, explicit uncertain-outcome handling, and no
-automatic disk fallback or retry. Existing orphaned key files need a separate
-identity-checked cleanup; the descriptor primitive does not remove them.
-The current key-login path discards CLI output and returns a generic failure or
-cancellation with a status-check instruction, because the command may have
-changed state before it failed. The browser login and status output are unchanged.
+automatic disk fallback or retry. A separate Linux 1.104.2 fake-API probe again
+observed a different nonempty value when no fd was supplied; its source was not
+identified. A successful descriptor write or observed Running status is not a
+receipt proving which key the CLI consumed. Accepted browser-login requests use
+the existing flow. Join requests now reject duplicate or case-folded members,
+invalid Unicode, trailing JSON, null keys and individual members above 64 KiB;
+status output is unchanged.
 
 ## Device side: the tray UI (frontend task)
 
