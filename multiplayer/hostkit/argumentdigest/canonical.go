@@ -35,10 +35,11 @@ type node struct {
 	object []member
 }
 type parser struct {
-	raw            []byte
-	pos, values    int
-	validationOnly bool
-	minimumBytes   int
+	raw             []byte
+	pos, values     int
+	validationOnly  bool
+	minimumBytes    int
+	validationLimit int
 }
 
 // CanonicalV1 parses one JSON object and returns its v1 bytes. Numeric source
@@ -88,10 +89,28 @@ func CanonicalV1(raw []byte) ([]byte, error) {
 // Raw input work is linear in its size; transport and SDK parsing happen first.
 // It is not a substitute for a MAC or an effective-value schema binder.
 func ValidateNetworkObject(raw []byte) error {
+	return validateObject(raw, networkBodyLimit)
+}
+
+// MigrationObjectMaxInput bounds the separate reject-only migration profile.
+const MigrationObjectMaxInput = 16 << 20
+
+// ValidateMigrationObject rejects invalid Unicode and exact decoded duplicate
+// names at every depth, while preserving case-distinct names. It checks one
+// object with a hard raw size limit and the same depth limit as network JSON.
+// It does not validate typed fields, authenticate bytes or authorize migration.
+func ValidateMigrationObject(raw []byte) error {
+	if len(raw) > MigrationObjectMaxInput {
+		return ErrInvalid
+	}
+	return validateObject(raw, MigrationObjectMaxInput)
+}
+
+func validateObject(raw []byte, limit int) error {
 	if len(raw) == 0 || !utf8.Valid(raw) {
 		return ErrInvalid
 	}
-	p := parser{raw: raw, validationOnly: true}
+	p := parser{raw: raw, validationOnly: true, validationLimit: limit}
 	p.space()
 	if p.pos == len(raw) || raw[p.pos] != '{' {
 		return ErrInvalid
@@ -116,7 +135,7 @@ func (p *parser) addMinimum(n int) bool {
 	if !p.validationOnly {
 		return true
 	}
-	if n > networkBodyLimit-p.minimumBytes {
+	if n > p.validationLimit-p.minimumBytes {
 		return false
 	}
 	p.minimumBytes += n
@@ -291,7 +310,7 @@ func (p *parser) string() (string, error) {
 	p.pos++
 	var out []byte
 	for p.pos < len(p.raw) {
-		if p.validationOnly && len(out) > networkBodyLimit-p.minimumBytes {
+		if p.validationOnly && len(out) > p.validationLimit-p.minimumBytes {
 			return "", ErrInvalid
 		}
 		c := p.raw[p.pos]

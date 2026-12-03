@@ -231,9 +231,13 @@ func credentialStageBytes(raw []byte) ([]byte, error) {
 	return stage, nil
 }
 
-// Reject ambiguous outer keys and validate security-bearing objects with the
-// shared strict JSON parser. Legacy service decoding remains unchanged.
-func validateCredentialSource(raw []byte) error {
+// scanLegacyTypedObject rejects ambiguous keys at this typed object level.
+// It leaves member values to its visitor so large opaque values need not fit
+// the per-member canonical profile. The visitor must not mutate raw bytes.
+func scanLegacyTypedObject(raw []byte, maxBytes int, visit func(string, json.RawMessage) error) error {
+	if len(raw) > maxBytes {
+		return errors.New("legacy state exceeds validation limit")
+	}
 	if !utf8.Valid(raw) {
 		return errors.New("legacy state contains invalid UTF-8")
 	}
@@ -278,9 +282,9 @@ func validateCredentialSource(raw []byte) error {
 		if err := dec.Decode(&value); err != nil {
 			return errors.New("invalid legacy state value")
 		}
-		if (strings.EqualFold(key, "tokens") || strings.EqualFold(key, "receipts")) && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			if err := argumentdigest.ValidateObjectMembersV1(value); err != nil {
-				return errors.New("ambiguous legacy credential fields")
+		if visit != nil {
+			if err := visit(key, value); err != nil {
+				return err
 			}
 		}
 	}
@@ -291,4 +295,17 @@ func validateCredentialSource(raw []byte) error {
 		return errors.New("unexpected data after legacy state")
 	}
 	return nil
+}
+
+// Reject ambiguous outer keys and validate security-bearing objects with the
+// shared strict JSON parser. Legacy service decoding remains unchanged.
+func validateCredentialSource(raw []byte) error {
+	return scanLegacyTypedObject(raw, legacyStateLimit, func(key string, value json.RawMessage) error {
+		if (strings.EqualFold(key, "tokens") || strings.EqualFold(key, "receipts")) && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			if err := argumentdigest.ValidateObjectMembersV1(value); err != nil {
+				return errors.New("ambiguous legacy credential fields")
+			}
+		}
+		return nil
+	})
 }
