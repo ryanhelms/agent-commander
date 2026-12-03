@@ -5,6 +5,8 @@
 
 // Internal, unwired prerequisite only. Handles are process-local and carry no
 // identity or authority. No raw Go pointer or file descriptor crosses the ABI.
+// For a valid out pointer, a normally returned failure leaves *out zero; only
+// success transfers a nonzero handle to the caller.
 enum {
     AC_BROKER_ANCHOR_OK = 0,
     AC_BROKER_ANCHOR_UNAVAILABLE = 1,
