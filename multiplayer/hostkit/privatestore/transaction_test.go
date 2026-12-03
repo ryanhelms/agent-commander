@@ -408,3 +408,61 @@ func TestInstanceStoreRealProcessInterruption(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverWithReplacementChecksExactPendingBytesBeforeAndAfterWrite(t *testing.T) {
+	for _, point := range []string{"intent", "record"} {
+		t.Run(point, func(t *testing.T) {
+			_, _, s := transactionFixture(t)
+			if err := setRecord(s, "before"); err != nil {
+				t.Fatal(err)
+			}
+			s.checkpoint = func(at string) error {
+				if at == point {
+					return errors.New("stop")
+				}
+				return nil
+			}
+			if err := setRecord(s, "after"); !errors.Is(err, ErrWriteUncertain) {
+				t.Fatal(err)
+			}
+			pending, exists, err := s.Pending()
+			if err != nil || !exists {
+				t.Fatalf("pending: %v", err)
+			}
+			wrong := pending
+			wrong.OperationID = strings.Repeat("0", 32)
+			if err := s.RecoverWithReplacement(wrong, []byte("after")); !errors.Is(err, ErrTransactionIdentityMismatch) {
+				t.Fatalf("wrong operation: %v", err)
+			}
+			if err := s.RecoverWithReplacement(pending, []byte("different")); !errors.Is(err, ErrTransactionConflict) {
+				t.Fatalf("wrong replacement: %v", err)
+			}
+			if _, _, err := s.ReadEntry("policy", 32); !errors.Is(err, ErrTransactionRecoveryRequired) {
+				t.Fatalf("conflict cleared pending state: %v", err)
+			}
+			s.checkpoint = nil
+			if err := s.RecoverWithReplacement(pending, []byte("after")); err != nil {
+				t.Fatal(err)
+			}
+			data, exists, err := s.ReadEntry("policy", 32)
+			if err != nil || !exists || string(data) != "after" {
+				t.Fatalf("recovered: %t %v", exists, err)
+			}
+			if err := s.RecoverWithReplacement(pending, []byte("after")); !errors.Is(err, ErrTransactionRecoveryRequired) {
+				t.Fatalf("missing intent: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoverWithReplacementDoesNotClearUncertainMissingIntent(t *testing.T) {
+	_, _, s := transactionFixture(t)
+	s.uncertain = true
+	s.uncertainIdentity = PendingTransaction{InstanceID: s.id, Record: "policy", OperationID: strings.Repeat("1", 32)}
+	if err := s.RecoverWithReplacement(s.uncertainIdentity, []byte("after")); !errors.Is(err, ErrTransactionRecoveryRequired) {
+		t.Fatalf("missing intent: %v", err)
+	}
+	if !s.uncertain {
+		t.Fatal("missing intent cleared uncertainty")
+	}
+}

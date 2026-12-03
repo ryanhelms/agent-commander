@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -50,6 +51,18 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 		}
 		return
 	}
+	for _, alreadyWritten := range []bool{false, true} {
+		name := "before_record_write"
+		if alreadyWritten {
+			name = "after_record_write"
+		}
+		t.Run(name, func(t *testing.T) {
+			testServiceCredentialStageRecoveryAfterRestart(t, alreadyWritten)
+		})
+	}
+}
+
+func testServiceCredentialStageRecoveryAfterRestart(t *testing.T, alreadyWritten bool) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +136,14 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 	if err := RecoverLegacyWorkerCredentialStage(store, checkout, wrong); !errors.Is(err, privatestore.ErrTransactionIdentityMismatch) {
 		t.Fatalf("different feature accepted: %v", err)
 	}
+	wrong = pending
+	wrong.OperationID = strings.Repeat("0", len(pending.OperationID))
+	if wrong.OperationID == pending.OperationID {
+		wrong.OperationID = strings.Repeat("1", len(pending.OperationID))
+	}
+	if err := RecoverLegacyWorkerCredentialStage(store, checkout, wrong); !errors.Is(err, privatestore.ErrTransactionIdentityMismatch) {
+		t.Fatalf("different operation accepted: %v", err)
+	}
 	changed := bytes.Replace(legacy, []byte("w-00000000000000000000000000000000"), []byte("x-00000000000000000000000000000000"), 1)
 	if bytes.Equal(changed, legacy) {
 		t.Fatal("fixture mutation did not take effect")
@@ -138,6 +159,43 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 	}
 	if err := os.WriteFile(stateFile, legacy, 0600); err != nil {
 		t.Fatal(err)
+	}
+	if alreadyWritten {
+		// Simulate a crash after the replacement reached its destination but
+		// before the pending intent was cleared. The pending transaction came
+		// from the real interrupted staging process above.
+		replacement, err := credentialStageBytes(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageFile := filepath.Join(home, ".agent-commander", "security", "instances", pending.InstanceID, credentialMigrationRecord)
+		if err := os.WriteFile(stageFile, replacement, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stateFile, changed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := RecoverLegacyWorkerCredentialStage(store, checkout, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
+			t.Fatalf("changed source accepted after record write: %v", err)
+		}
+		if got, exists, err := store.Pending(); err != nil || !exists || got != pending {
+			t.Fatalf("changed source altered intent after record write: %+v %t %v", got, exists, err)
+		}
+		if got, err := os.ReadFile(stageFile); err != nil || !bytes.Equal(got, replacement) {
+			t.Fatalf("changed source altered written replacement: %v", err)
+		}
+		if err := os.Remove(stateFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := RecoverLegacyWorkerCredentialStage(store, checkout, pending); !errors.Is(err, ErrCredentialSourceMissing) {
+			t.Fatalf("missing source accepted after record write: %v", err)
+		}
+		if _, exists, err := store.Pending(); err != nil || !exists {
+			t.Fatalf("missing source cleared intent: %t %v", exists, err)
+		}
+		if err := os.WriteFile(stateFile, legacy, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -160,5 +218,8 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 	}
 	if _, exists, err := store.Pending(); err != nil || exists {
 		t.Fatalf("recovery left intent: %t %v", exists, err)
+	}
+	if err := RecoverLegacyWorkerCredentialStage(store, checkout, pending); !errors.Is(err, privatestore.ErrTransactionRecoveryRequired) {
+		t.Fatalf("missing intent accepted: %v", err)
 	}
 }

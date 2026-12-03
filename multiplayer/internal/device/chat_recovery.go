@@ -29,6 +29,11 @@ func (a *Agent) readChatCheckpoint(s identity.Session) (*managedChat, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseChatCheckpoint(b, s)
+}
+
+// parseChatCheckpoint is shared by live recovery and non-authoritative staging.
+func parseChatCheckpoint(b []byte, s identity.Session) (*managedChat, error) {
 	var receiver *managedChat
 	if err := json.Unmarshal(b, &receiver); err != nil {
 		return nil, errors.New("invalid AC Chat receiver checkpoint")

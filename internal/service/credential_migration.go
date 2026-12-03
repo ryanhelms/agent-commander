@@ -80,8 +80,9 @@ func InspectLegacyWorkerCredentials(target *privatestore.InstanceStore, stateDir
 // RecoverLegacyWorkerCredentialStage resumes only the caller-authorized,
 // exact pending credential-stage transaction. It reconstructs the replacement
 // from the held legacy source; the store verifies its authenticated replacement
-// MAC before writing. A changed source or any mismatch requires explicit
-// reconciliation. Recovery does not make the stage authoritative.
+// MAC before writing or confirming an already-written record. A changed
+// source or any mismatch requires explicit reconciliation. Recovery does not
+// make the stage authoritative.
 func RecoverLegacyWorkerCredentialStage(target *privatestore.InstanceStore, stateDir string, expected privatestore.PendingTransaction) error {
 	if target == nil || expected.Record != credentialMigrationRecord {
 		return privatestore.ErrTransactionIdentityMismatch
@@ -111,11 +112,7 @@ func recoverCredentialStage(target *privatestore.InstanceStore, stateDir string,
 	if err := target.CheckLegacyDirectoryForRecovery(source, expected); err != nil {
 		return err
 	}
-	err = target.Recover(expected)
-	if errors.Is(err, privatestore.ErrTransactionConflict) {
-		err = target.RecoverWithReplacement(expected, replacement)
-	}
-	if err != nil {
+	if err := target.RecoverWithReplacement(expected, replacement); err != nil {
 		return err
 	}
 	if err := target.CheckStateDirectory(stateDir); err != nil {

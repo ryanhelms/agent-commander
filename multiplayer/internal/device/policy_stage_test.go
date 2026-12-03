@@ -6,17 +6,19 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"agentcommander.network/pilot/internal/identity"
 )
 
 func TestPolicyStageRecordPreservesBytesAndBindsIdentity(t *testing.T) {
 	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "user", Device: "device"}
 	for _, raw := range [][]byte{[]byte(" \n null \t"), []byte("{\n \"Grants\": [], \"future\": {\"text\":\"é\"}\n}\n")} {
-		name, staged, err := policyStageRecord(binding, raw)
+		name, staged, err := policyStageRecord(binding, raw, policyStageCheckpoint{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		headerSize := int(binary.BigEndian.Uint32(staged))
-		if !bytes.Equal(staged[4+headerSize:], raw) {
+		if !bytes.Equal(staged[13+headerSize:], raw) {
 			t.Fatal("staging changed policy bytes")
 		}
 		var got policyStageBinding
@@ -31,7 +33,7 @@ func TestPolicyStageRecordPreservesBytesAndBindsIdentity(t *testing.T) {
 			{Version: 1, InstanceID: binding.InstanceID, Relay: binding.Relay, User: "other", Device: binding.Device},
 			{Version: 1, InstanceID: binding.InstanceID, Relay: binding.Relay, User: binding.User, Device: "other"},
 		} {
-			other, _, err := policyStageRecord(changed, raw)
+			other, _, err := policyStageRecord(changed, raw, policyStageCheckpoint{})
 			if err != nil || other == name {
 				t.Fatal("distinct identity selected the same staged record")
 			}
@@ -48,14 +50,14 @@ func TestPolicyStageRecordRejectsAmbiguityAndOversize(t *testing.T) {
 		[]byte(`{"future":"` + strings.Repeat("x", 64<<10) + `"}`),
 		append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit)...),
 	} {
-		if _, _, err := policyStageRecord(binding, raw); err == nil {
+		if _, _, err := policyStageRecord(binding, raw, policyStageCheckpoint{}); err == nil {
 			t.Fatal("accepted ambiguous or oversized policy")
 		}
 	}
 	// A valid policy at the object limit can still exceed the store limit once
 	// the identity binding and its framing are included.
 	raw := append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit-4)...)
-	if _, _, err := policyStageRecord(binding, raw); err == nil {
+	if _, _, err := policyStageRecord(binding, raw, policyStageCheckpoint{}); err == nil {
 		t.Fatal("accepted a record exceeding the store limit after framing")
 	}
 }
@@ -66,13 +68,13 @@ func TestPolicyStageRecordAtProtectedSizeLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit-4-len(header)-4)...)
-	_, record, err := policyStageRecord(binding, raw)
+	raw := append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit-13-len(header)-4)...)
+	_, record, err := policyStageRecord(binding, raw, policyStageCheckpoint{})
 	if err != nil || len(record) != policyStageLimit {
 		t.Fatalf("protected-size boundary: size %d, error %v", len(record), err)
 	}
 	raw = append(raw, ' ')
-	if _, _, err := policyStageRecord(binding, raw); err == nil {
+	if _, _, err := policyStageRecord(binding, raw, policyStageCheckpoint{}); err == nil {
 		t.Fatal("accepted a framed record over the protected-size limit")
 	}
 }
@@ -91,14 +93,65 @@ func TestPolicyStageBindingRejectsMalformedAndOversizedFields(t *testing.T) {
 		for _, malformed := range []string{string([]byte{0xff}), string([]byte{0xfe}), "value\x00other", strings.Repeat("x", 2049)} {
 			candidate := base
 			mutate(&candidate, malformed)
-			if _, _, err := policyStageRecord(candidate, []byte(`{}`)); err == nil {
+			if _, _, err := policyStageRecord(candidate, []byte(`{}`), policyStageCheckpoint{}); err == nil {
 				t.Fatal("accepted malformed or oversized identity")
 			}
 		}
 		valid := base
 		mutate(&valid, "\ufffd")
-		if _, _, err := policyStageRecord(valid, []byte(`{}`)); err != nil {
+		if _, _, err := policyStageRecord(valid, []byte(`{}`), policyStageCheckpoint{}); err != nil {
 			t.Fatal("rejected a valid replacement character")
 		}
+	}
+}
+
+func TestPolicyStageCheckpointFramesAndValidation(t *testing.T) {
+	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
+	policy := []byte(" {\"Grants\":[]} \n")
+	valid, err := json.Marshal(managedChat{PairingID: strings.Repeat("a", 32), Device: binding.Device, Resource: ownerChatResource(identity.Session{User: binding.User, Device: binding.Device}), Peer: "other", Handle: "my-handle", PeerHandle: "peer-handle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	var records [][]byte
+	for _, checkpoint := range []policyStageCheckpoint{{}, {exists: true, raw: []byte(" \nnull\t")}, {exists: true, raw: append(valid, '\n')}} {
+		name, record, err := policyStageRecord(binding, policy, checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+		records = append(records, record)
+		header := int(binary.BigEndian.Uint32(record))
+		pos := 4 + header
+		if string(record[pos:pos+4]) != "ACD2" {
+			t.Fatal("missing combined-stage version marker")
+		}
+		pos += 4
+		policyLen := int(binary.BigEndian.Uint32(record[pos:]))
+		present := record[pos+4] == 1
+		pos += 5
+		if policyLen != len(policy) || !bytes.Equal(record[pos:pos+policyLen], policy) || present != checkpoint.exists || !bytes.Equal(record[pos+policyLen:], checkpoint.raw) {
+			t.Fatal("stage changed source bytes or presence")
+		}
+	}
+	if names[0] != names[1] || names[1] != names[2] || bytes.Equal(records[0], records[1]) || bytes.Equal(records[1], records[2]) {
+		t.Fatal("checkpoint states were not distinguished in the same identity slot")
+	}
+	for _, raw := range [][]byte{nil, []byte(`[]`), []byte(`{}`), []byte(`{"peer":"x","Peer":"y"}`), []byte(`{"x":"\ud800"}`), []byte("{\"x\":\"\xff\"}"), []byte(`{"x":"` + strings.Repeat("x", 64<<10) + `"}`)} {
+		if _, _, err := policyStageRecord(binding, policy, policyStageCheckpoint{exists: true, raw: raw}); err == nil {
+			t.Fatal("accepted invalid or ambiguous checkpoint")
+		}
+	}
+	if _, _, err := policyStageRecord(binding, policy, policyStageCheckpoint{raw: []byte("null")}); err == nil {
+		t.Fatal("accepted bytes for absent checkpoint")
+	}
+}
+
+func TestCombinedPolicyAndCheckpointMustFitRecordLimit(t *testing.T) {
+	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
+	policy := append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit/2)...)
+	checkpoint := append([]byte("null"), bytes.Repeat([]byte(" "), policyStageLimit/2)...)
+	if _, _, err := policyStageRecord(binding, policy, policyStageCheckpoint{exists: true, raw: checkpoint}); err == nil {
+		t.Fatal("accepted a combined snapshot exceeding the store limit")
 	}
 }

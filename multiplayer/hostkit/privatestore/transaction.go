@@ -433,8 +433,9 @@ func (s *InstanceStore) Recover(expected PendingTransaction) error {
 }
 
 // RecoverWithReplacement explicitly resumes an interrupted transaction only
-// when both the current record and supplied replacement match the authenticated
-// pending intent. The caller must independently authorize this action.
+// when the supplied replacement matches the authenticated pending intent and
+// the current record is either the before state or the intended replacement.
+// The caller must independently authorize this action.
 func (s *InstanceStore) RecoverWithReplacement(expected PendingTransaction, replacement []byte) error {
 	if s == nil {
 		return errors.New("instance store is closed")
@@ -477,11 +478,16 @@ func (s *InstanceStore) RecoverWithReplacement(expected PendingTransaction, repl
 	if err != nil {
 		return err
 	}
-	if present != body.BeforeExists || !hmac.Equal([]byte(s.recordMAC(body.Record, present, current)), []byte(body.BeforeMAC)) {
-		return ErrTransactionConflict
-	}
-	if err := s.dir.writeAtomicLocked(body.Record, replacement); err != nil {
-		return errors.Join(ErrTransactionRecoveryRequired, err)
+	if present && hmac.Equal([]byte(s.recordMAC(body.Record, true, current)), []byte(body.AfterMAC)) {
+		// The write reached the destination before interruption; authenticate
+		// the caller's exact replacement before confirming its durability.
+	} else {
+		if present != body.BeforeExists || !hmac.Equal([]byte(s.recordMAC(body.Record, present, current)), []byte(body.BeforeMAC)) {
+			return ErrTransactionConflict
+		}
+		if err := s.dir.writeAtomicLocked(body.Record, replacement); err != nil {
+			return errors.Join(ErrTransactionRecoveryRequired, err)
+		}
 	}
 	if err := s.dir.confirmEntryLocked(body.Record, body.MaxBytes); err != nil {
 		return err

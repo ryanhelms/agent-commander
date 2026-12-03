@@ -7,10 +7,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,7 +99,7 @@ func TestStageCurrentPolicyProtectedRestartAndLegacySemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, expected, err := policyStageRecord(selection.binding(id), raw)
+	name, expected, err := policyStageRecord(selection.binding(id), raw, policyStageCheckpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +212,10 @@ func (s *policyStageMemoryStore) UpdateAtomic(_ string, _ int64, update func([]b
 
 type policyStageMemorySource struct{ raw []byte }
 
-func (s *policyStageMemorySource) ReadEntry(string, int64) ([]byte, bool, error) {
+func (s *policyStageMemorySource) ReadEntry(name string, _ int64) ([]byte, bool, error) {
+	if name == "chat-source.json" {
+		return nil, false, nil
+	}
 	return bytes.Clone(s.raw), true, nil
 }
 
@@ -217,7 +223,7 @@ func TestPolicyStageDetectsSourceChangeDuringWrite(t *testing.T) {
 	source := &policyStageMemorySource{raw: []byte(`{}`)}
 	store := &policyStageMemoryStore{beforeCommit: func() { source.raw = []byte(`{"Resources":[]}`) }}
 	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
-	if err := stagePolicyCopy(store, source, "policy-source.json", binding); !errors.Is(err, ErrPolicySourceChanged) {
+	if err := stagePolicyCopy(store, source, "policy-source.json", "chat-source.json", binding); !errors.Is(err, ErrPolicySourceChanged) {
 		t.Fatalf("changed source: %v", err)
 	}
 	if !store.exists {
@@ -230,17 +236,17 @@ func TestPolicyStageRejectsExistingRecordCollision(t *testing.T) {
 	original := []byte("another feature's data")
 	store := &policyStageMemoryStore{raw: bytes.Clone(original), exists: true}
 	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
-	if err := stagePolicyCopy(store, source, "policy-source.json", binding); !errors.Is(err, ErrPolicyStageMismatch) {
+	if err := stagePolicyCopy(store, source, "policy-source.json", "chat-source.json", binding); !errors.Is(err, ErrPolicyStageMismatch) {
 		t.Fatalf("conflicting existing record: %v", err)
 	}
 	if !bytes.Equal(store.raw, original) {
 		t.Fatal("stage replaced another record")
 	}
-	name, _, err := policyStageRecord(binding, source.raw)
+	name, _, err := policyStageRecord(binding, source.raw, policyStageCheckpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stagePolicyCopy(&policyStageMemoryStore{}, source, name, binding); !errors.Is(err, ErrPolicyStageIdentity) {
+	if err := stagePolicyCopy(&policyStageMemoryStore{}, source, name, "chat-source.json", binding); !errors.Is(err, ErrPolicyStageIdentity) {
 		t.Fatalf("source and target name collision: %v", err)
 	}
 }
@@ -339,7 +345,7 @@ func TestPolicyStageRechecksSessionAfterWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, _, err := policyStageRecord(selection.binding(id), []byte(`{}`))
+	name, _, err := policyStageRecord(selection.binding(id), []byte(`{}`), policyStageCheckpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,6 +388,11 @@ func TestRecoverCurrentPolicyStageAcrossRestart(t *testing.T) {
 	path := a.policyPath(a.creds.Session.User)
 	raw := []byte("{\n  \"Grants\": []\n}\n")
 	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkpointPath := a.chatCheckpointPath(a.creds.Session)
+	checkpoint := []byte(" \nnull\t")
+	if err := os.WriteFile(checkpointPath, checkpoint, 0600); err != nil {
 		t.Fatal(err)
 	}
 	instanceID, err := store.InstanceID()
@@ -440,10 +451,343 @@ func TestRecoverCurrentPolicyStageAcrossRestart(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(checkpointPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecoverCurrentPolicyStage(ctx, store, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
+		t.Fatalf("changed checkpoint recovered: %v", err)
+	}
+	if _, exists, err := store.Pending(); err != nil || !exists {
+		t.Fatalf("checkpoint mismatch cleared pending: %v", err)
+	}
+	if err := os.WriteFile(checkpointPath, checkpoint, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.RecoverCurrentPolicyStage(ctx, store, pending); err != nil {
 		t.Fatalf("exact recovery: %v", err)
 	}
 	if err := a.InspectCurrentPolicy(ctx, store); err != nil {
 		t.Fatalf("recovered stage: %v", err)
+	}
+}
+
+func TestStageCurrentPolicyCapturesCheckpointPresenceAndExactBytes(t *testing.T) {
+	for _, kind := range []string{"absent", "null", "object"} {
+		t.Run(kind, func(t *testing.T) {
+			a, store, roots, _ := policyStageFixture(t)
+			policy := []byte(" \n{\"Grants\":[]}\n")
+			policyPath := a.policyPath(a.creds.Session.User)
+			if err := os.WriteFile(policyPath, policy, 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := a.chatCheckpointPath(a.creds.Session)
+			checkpoint := policyStageCheckpoint{}
+			switch kind {
+			case "null":
+				checkpoint = policyStageCheckpoint{exists: true, raw: []byte(" \nnull\t")}
+			case "object":
+				s := a.creds.Session
+				raw, err := json.Marshal(managedChat{PairingID: strings.Repeat("a", 32), Device: s.Device, Resource: ownerChatResource(s), Peer: "other", Handle: "my-handle", PeerHandle: "peer-handle"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint = policyStageCheckpoint{exists: true, raw: append(raw, '\n')}
+			}
+			if checkpoint.exists {
+				if err := os.WriteFile(path, checkpoint.raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := a.StageCurrentPolicy(context.Background(), store); err != nil {
+				t.Fatal(err)
+			}
+			id, err := store.InstanceID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection, err := a.selectPolicyStage(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			name, expected, err := policyStageRecord(selection.binding(id), policy, checkpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual, exists, err := store.ReadEntry(name, policyStageLimit)
+			if err != nil || !exists || !bytes.Equal(actual, expected) {
+				t.Fatalf("wrong protected snapshot: %v", err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			store, err = privatestore.OpenInstanceStore(a.cfg.Dir, roots)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if err := a.InspectCurrentPolicy(context.Background(), store); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(policyPath); err != nil || !bytes.Equal(got, policy) {
+				t.Fatal("legacy policy was changed")
+			}
+			if checkpoint.exists {
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, checkpoint.raw) {
+					t.Fatal("legacy checkpoint was changed")
+				}
+			} else if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("absent checkpoint was created")
+			}
+			if checkpoint.exists {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.WriteFile(path, []byte("null"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := a.InspectCurrentPolicy(context.Background(), store); !errors.Is(err, ErrPolicyStageMismatch) {
+				t.Fatalf("changed checkpoint inspected: %v", err)
+			}
+			if err := a.StageCurrentPolicy(context.Background(), store); !errors.Is(err, ErrPolicyStageMismatch) {
+				t.Fatalf("changed checkpoint replaced staged data: %v", err)
+			}
+		})
+	}
+}
+
+func TestPolicyStageRejectsOldPolicyOnlyRecord(t *testing.T) {
+	a, store, _, _ := policyStageFixture(t)
+	raw := []byte("{}")
+	if err := os.WriteFile(a.policyPath(a.creds.Session.User), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.InstanceID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := a.selectPolicyStage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := selection.binding(id)
+	name, _, err := policyStageRecord(binding, raw, policyStageCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := make([]byte, 4+len(header)+len(raw))
+	binary.BigEndian.PutUint32(old, uint32(len(header)))
+	copy(old[4:], header)
+	copy(old[4+len(header):], raw)
+	if err := store.UpdateAtomic(name, policyStageLimit, func([]byte, bool) ([]byte, error) { return old, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StageCurrentPolicy(context.Background(), store); !errors.Is(err, ErrPolicyStageMismatch) {
+		t.Fatalf("old format accepted: %v", err)
+	}
+	if err := a.InspectCurrentPolicy(context.Background(), store); !errors.Is(err, ErrPolicyStageMismatch) {
+		t.Fatalf("old format inspected as combined stage: %v", err)
+	}
+}
+
+type checkpointChangingSource struct{ policy, checkpoint []byte }
+
+func (s *checkpointChangingSource) ReadEntry(name string, _ int64) ([]byte, bool, error) {
+	if name == "policy" {
+		return bytes.Clone(s.policy), true, nil
+	}
+	if name == "checkpoint" {
+		return bytes.Clone(s.checkpoint), true, nil
+	}
+	return nil, false, nil
+}
+func TestPolicyStageDetectsCheckpointChangeDuringWrite(t *testing.T) {
+	source := &checkpointChangingSource{policy: []byte("{}"), checkpoint: []byte("null")}
+	store := &policyStageMemoryStore{beforeCommit: func() { source.checkpoint = []byte(" null ") }}
+	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
+	if err := stagePolicyCopy(store, source, "policy", "checkpoint", binding); !errors.Is(err, ErrPolicySourceChanged) {
+		t.Fatalf("checkpoint changed during write: %v", err)
+	}
+	if !store.exists {
+		t.Fatal("expected potentially persisted non-authoritative stage")
+	}
+}
+
+func TestRecoverCombinedStageAfterProtectedRecordWrite(t *testing.T) {
+	a, store, _, home := policyStageFixture(t)
+	ctx := context.Background()
+	policy := []byte(`{}`)
+	if err := os.WriteFile(a.policyPath(a.creds.Session.User), policy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkpointPath := a.chatCheckpointPath(a.creds.Session)
+	if err := os.WriteFile(checkpointPath, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.InstanceID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := a.selectPolicyStage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _, err := policyStageRecord(selection.binding(id), policy, policyStageCheckpoint{exists: true, raw: []byte("null")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stagePath := filepath.Join(home, ".agent-commander", "security", "instances", id, name)
+	var armed, triggered atomic.Bool
+	roots := func() ([]string, error) {
+		if armed.Load() {
+			if _, err := os.Lstat(stagePath); err == nil {
+				triggered.Store(true)
+				return nil, errors.New("injected after-write failure")
+			}
+		}
+		return []string{a.cfg.Dir}, nil
+	}
+	store, err = privatestore.OpenInstanceStore(a.cfg.Dir, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	err = a.StageCurrentPolicy(ctx, store)
+	armed.Store(false)
+	if err == nil || !triggered.Load() {
+		t.Fatalf("did not interrupt after protected write: %v", err)
+	}
+	pending, exists, err := store.Pending()
+	if err != nil || !exists {
+		t.Fatalf("no pending operation: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = privatestore.OpenInstanceStore(a.cfg.Dir, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := os.WriteFile(checkpointPath, []byte(" null "), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecoverCurrentPolicyStage(ctx, store, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
+		t.Fatalf("changed checkpoint recovered: %v", err)
+	}
+	if _, exists, err := store.Pending(); err != nil || !exists {
+		t.Fatalf("mismatched checkpoint cleared intent: %v", err)
+	}
+	if err := os.WriteFile(checkpointPath, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecoverCurrentPolicyStage(ctx, store, pending); err != nil {
+		t.Fatalf("exact after-write recovery: %v", err)
+	}
+	if err := a.InspectCurrentPolicy(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoverCombinedStageRejectsPendingPolicyOnlyFormat(t *testing.T) {
+	a, store, _, home := policyStageFixture(t)
+	ctx := context.Background()
+	policy := []byte(`{}`)
+	if err := os.WriteFile(a.policyPath(a.creds.Session.User), policy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.InstanceID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := a.selectPolicyStage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := selection.binding(id)
+	name, _, err := policyStageRecord(binding, policy, policyStageCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := make([]byte, 4+len(header)+len(policy))
+	binary.BigEndian.PutUint32(old, uint32(len(header)))
+	copy(old[4:], header)
+	copy(old[4+len(header):], policy)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stagePath := filepath.Join(home, ".agent-commander", "security", "instances", id, name)
+	var armed, triggered atomic.Bool
+	roots := func() ([]string, error) {
+		if armed.Load() {
+			if _, err := os.Lstat(stagePath); err == nil {
+				triggered.Store(true)
+				return nil, errors.New("injected old-write failure")
+			}
+		}
+		return []string{a.cfg.Dir}, nil
+	}
+	store, err = privatestore.OpenInstanceStore(a.cfg.Dir, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	armed.Store(true)
+	err = store.UpdateAtomic(name, policyStageLimit, func([]byte, bool) ([]byte, error) { return old, nil })
+	armed.Store(false)
+	if err == nil || !triggered.Load() {
+		t.Fatalf("did not interrupt old record: %v", err)
+	}
+	pending, exists, err := store.Pending()
+	if err != nil || !exists {
+		t.Fatalf("no pending old record: %v", err)
+	}
+	if err := a.RecoverCurrentPolicyStage(ctx, store, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
+		t.Fatalf("old pending stage recovered: %v", err)
+	}
+	if _, exists, err := store.Pending(); err != nil || !exists {
+		t.Fatalf("old pending intent cleared: %v", err)
+	}
+}
+
+func TestPolicyStageRejectsSourceCollisionAndInvalidCheckpointBeforeWrite(t *testing.T) {
+	binding := policyStageBinding{Version: 1, InstanceID: "instance", Relay: "https://relay.example", User: "owner", Device: "device"}
+	source := &checkpointChangingSource{policy: []byte("{}"), checkpoint: []byte(`{"invalid":true}`)}
+	store := &policyStageMemoryStore{}
+	if err := stagePolicyCopy(store, source, "policy", "policy", binding); !errors.Is(err, ErrPolicyStageIdentity) {
+		t.Fatalf("source collision: %v", err)
+	}
+	if err := stagePolicyCopy(store, source, "policy", "checkpoint", binding); err == nil {
+		t.Fatal("invalid checkpoint accepted")
+	}
+	if store.exists {
+		t.Fatal("invalid input wrote a protected record")
+	}
+}
+
+func TestPolicyStageRejectsNilContextAtEveryEntry(t *testing.T) {
+	a, store, _, _ := policyStageFixture(t)
+	for name, call := range map[string]func() error{
+		"stage":   func() error { return a.StageCurrentPolicy(nil, store) },
+		"inspect": func() error { return a.InspectCurrentPolicy(nil, store) },
+		"recover": func() error { return a.RecoverCurrentPolicyStage(nil, store, privatestore.PendingTransaction{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := call(); !errors.Is(err, ErrPolicyStageIdentity) {
+				t.Fatalf("nil context: %v", err)
+			}
+		})
 	}
 }
