@@ -158,11 +158,18 @@ func TestStdioWorkerGatewayThroughContainerAdapter(t *testing.T) {
 		err     error
 	}
 	runDone := make(chan result, 1)
+	var checked atomic.Bool
 	go func() {
-		outcome, err := isolatedcontainer.Run(ctx, reservation, isolatedcontainer.Config{
+		outcome, err := isolatedcontainer.RunChecked(ctx, reservation, isolatedcontainer.Config{
 			Docker: docker, Socket: socket, ImageID: strings.TrimSpace(string(imageOutput)), Checkout: project,
 			Entrypoint: "/bin/sh", Stdin: inRead, Stdout: outWrite, Stderr: stderr,
 			Command: []string{"-ec", `mkdir -m 700 /tmp/gateway; export AGENT_COMMANDER_STDIO_GATEWAY_CERT="$1"; exec /workspace/agentctl worker-gateway-stdio /tmp/gateway/api.sock`, "fixture", gateway.Certificate()},
+		}, func(_ context.Context, observed isolatedcontainer.PreStart) error {
+			if observed.Reservation != reservation || len(observed.ContainerID) != 64 || observed.ImageID != strings.TrimSpace(string(imageOutput)) {
+				return errors.New("fixture observed unexpected container identity")
+			}
+			checked.Store(true)
+			return nil
 		})
 		runDone <- result{outcome, err}
 	}()
@@ -177,6 +184,9 @@ func TestStdioWorkerGatewayThroughContainerAdapter(t *testing.T) {
 	if !ready {
 		data, _ := os.ReadFile(stderr.Name())
 		t.Fatalf("fixture gateway not ready: %s", data)
+	}
+	if !checked.Load() {
+		t.Fatal("fixture pre-start check did not run")
 	}
 	data, err := exec.CommandContext(ctx, docker, "--host", "unix://"+socket, "inspect", "--format", "{{json .Mounts}}", name).Output()
 	if err != nil {

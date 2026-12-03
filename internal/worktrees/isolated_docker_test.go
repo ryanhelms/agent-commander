@@ -76,7 +76,9 @@ func TestStandaloneCheckoutInIsolatedProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome, err := isolatedcontainer.Run(ctx, reservation, isolatedcontainer.Config{
+	cleanupFixtureContainer(t, docker, strings.TrimPrefix(strings.TrimSpace(string(socketOutput)), "unix://"), reservation)
+	checked := false
+	outcome, err := isolatedcontainer.RunChecked(ctx, reservation, isolatedcontainer.Config{
 		Docker: docker, Socket: strings.TrimPrefix(strings.TrimSpace(string(socketOutput)), "unix://"),
 		ImageID: strings.TrimSpace(string(imageOutput)), Checkout: mount, Entrypoint: "/bin/sh", Stdout: output, Stderr: output,
 		Command: []string{"-ec", `
@@ -101,10 +103,19 @@ g -c user.name=Fixture -c user.email=fixture@example.test commit -qm worker
 g status --porcelain | grep '^$' || [ -z "$(g status --porcelain)" ]
 g bundle create /workspace/worker-return.bundle commander/docker-worker
 		`, "fixture", source.Path},
+	}, func(_ context.Context, observed isolatedcontainer.PreStart) error {
+		checked = observed.Reservation == reservation && len(observed.ContainerID) == 64 && observed.ImageID == strings.TrimSpace(string(imageOutput))
+		if !checked {
+			return errors.New("fixture observed unexpected container identity")
+		}
+		return nil
 	})
 	if err != nil || outcome != isolatedcontainer.ConfirmedStopped {
 		data, _ := os.ReadFile(output.Name())
 		t.Fatalf("isolated worker Git operations: outcome=%v err=%v\n%s", outcome, err, data)
+	}
+	if !checked {
+		t.Fatal("fixture pre-start check did not run")
 	}
 	worker, err := Source(context.Background(), checkout.Path)
 	if err != nil || worker.Base == source.Base || VerifyRevision(context.Background(), checkout, worker.Base) != nil {
@@ -142,25 +153,7 @@ func testIsolatedContainerStream(t *testing.T, docker, socket, image, mount stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Best-effort cleanup is restricted to this fixture's exact name, label and
-	// full Docker ID. It cannot establish absence after a daemon outage.
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		name := "commander-isolated-" + reservation
-		args := []string{"--host", "unix://" + socket, "inspect", "--format", `{{.Id}} {{index .Config.Labels "agentcommander.instance"}}`, name}
-		out, err := exec.CommandContext(ctx, docker, args...).Output()
-		fields := strings.Fields(string(out))
-		if err != nil || len(fields) != 2 || len(fields[0]) != 64 || fields[1] != reservation {
-			return
-		}
-		for _, c := range fields[0] {
-			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-				return
-			}
-		}
-		_ = exec.CommandContext(ctx, docker, "--host", "unix://"+socket, "rm", "-f", fields[0]).Run()
-	})
+	cleanupFixtureContainer(t, docker, socket, reservation)
 	inRead, inWrite, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -237,4 +230,27 @@ IFS= read -r ignored || true
 			t.Fatalf("runner closed caller-owned descriptor: %v", err)
 		}
 	}
+}
+
+// Best-effort cleanup is restricted to this fixture's exact name, label and
+// full Docker ID. It cannot establish absence after a daemon outage.
+func cleanupFixtureContainer(t *testing.T, docker, socket, reservation string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		name := "commander-isolated-" + reservation
+		args := []string{"--host", "unix://" + socket, "inspect", "--format", `{{.Id}} {{index .Config.Labels "agentcommander.instance"}}`, name}
+		out, err := exec.CommandContext(ctx, docker, args...).Output()
+		fields := strings.Fields(string(out))
+		if err != nil || len(fields) != 2 || len(fields[0]) != 64 || fields[1] != reservation {
+			return
+		}
+		for _, c := range fields[0] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return
+			}
+		}
+		_ = exec.CommandContext(ctx, docker, "--host", "unix://"+socket, "rm", "-f", fields[0]).Run()
+	})
 }

@@ -71,6 +71,10 @@ func Run(ctx context.Context, reservation string, c Config) (Outcome, error) {
 
 // afterInspect is a test-only barrier for the transition before dispatch.
 func run(ctx context.Context, reservation string, c Config, afterInspect func()) (Outcome, error) {
+	return runMode(ctx, reservation, c, afterInspect, nil)
+}
+
+func runMode(ctx context.Context, reservation string, c Config, afterInspect func(), check PreStartCheck) (Outcome, error) {
 	if ctx == nil || !reservationID.MatchString(reservation) || !filepath.IsAbs(c.Docker) || !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.Checkout) || !filepath.IsAbs(c.Entrypoint) || !imageID.MatchString(c.ImageID) || len(c.Command) == 0 {
 		return NotStarted, errors.New("invalid trusted container configuration")
 	}
@@ -111,26 +115,34 @@ func run(ctx context.Context, reservation string, c Config, afterInspect func())
 		ID           string
 		OS           string
 		Architecture string
-		Config       struct{ Volumes map[string]json.RawMessage }
+		Config       struct {
+			Volumes map[string]json.RawMessage
+			Env     []string
+		}
 	}
-	data, err := command(ctx, "image", "inspect", c.ImageID).Output()
+	imageInspect := command(ctx, "image", "inspect", c.ImageID)
+	imageOutput := &boundedOutput{limit: 64 << 10}
+	imageInspect.Stdout = imageOutput
+	err = imageInspect.Run()
+	data := imageOutput.Bytes()
 	if err != nil || json.Unmarshal(data, &images) != nil || len(images) != 1 || images[0].ID != c.ImageID || images[0].OS != "linux" || images[0].Architecture != runtime.GOARCH || len(images[0].Config.Volumes) != 0 {
 		if ctx.Err() != nil {
 			return NotStarted, errors.Join(ctx.Err(), context.Cause(ctx))
 		}
 		return NotStarted, errors.New("pinned local worker image is unavailable or unsupported")
 	}
+	if check != nil && !validImageInspection(data) {
+		return NotStarted, errors.New("pinned image inspection is ambiguous or incomplete")
+	}
 	if afterInspect != nil {
 		afterInspect()
 	}
+	if check != nil {
+		return runChecked(ctx, command, reservation, c, resolved, images[0].Config.Env, check)
+	}
 	instance := reservation
 	name := "commander-isolated-" + instance
-	args := []string{"run", "-i", "--name", name, "--label", "agentcommander.instance=" + instance,
-		"--pull", "never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--read-only", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--no-healthcheck",
-		"--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777", "--workdir", "/workspace",
-		"--mount", "type=bind,src=" + resolved + ",dst=/workspace", "--entrypoint", c.Entrypoint, c.ImageID}
-	args = append(args, c.Command...)
+	args := append([]string{"run"}, profileArgs(reservation, c, resolved)...)
 	cmd := command(ctx, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
 	if err := cmd.Start(); err != nil {
@@ -145,24 +157,45 @@ func run(ctx context.Context, reservation string, c Config, afterInspect func())
 		return unknown(runErr)
 	}
 	abnormalExit := waitErr != nil && (!normalExit || exit.ExitCode() < 0)
+	return finishContainer(ctx, command, name, instance, "", runErr, abnormalExit)
+}
+
+func finishContainer(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, lookup, instance, expectedID string, runErr error, abnormalExit bool) (Outcome, error) {
+	unknown := func(err error) (Outcome, error) {
+		return Unknown, errors.Join(err, ctx.Err(), context.Cause(ctx))
+	}
 	// Cleanup uses an independent deadline after caller cancellation. A missing
 	// container is still ambiguous: docker run may have been interrupted while
 	// the daemon was processing creation.
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	id, running, inspectErr := inspect(cleanupCtx, command, name, instance)
+	id, running, status, exitCode, inspectErr := inspect(cleanupCtx, command, lookup, instance, expectedID != "")
 	if inspectErr != nil {
 		return unknown(errors.Join(runErr, inspectErr))
 	}
+	if expectedID != "" && id != expectedID {
+		return unknown(errors.Join(runErr, errors.New("container identity changed")))
+	}
+	forced := running
 	if running {
 		runErr = errors.Join(runErr, ErrWorkloadInterrupted)
 		if err := command(cleanupCtx, "kill", id).Run(); err != nil {
 			return unknown(errors.Join(runErr, err))
 		}
 		priorID := id
-		id, running, inspectErr = inspect(cleanupCtx, command, name, instance)
+		id, running, status, exitCode, inspectErr = inspect(cleanupCtx, command, lookup, instance, expectedID != "")
 		if inspectErr != nil || running || id != priorID {
 			return unknown(errors.Join(runErr, inspectErr, errors.New("container stop was not confirmed")))
+		}
+	}
+	if expectedID != "" && !forced && !abnormalExit && ctx.Err() == nil {
+		expectedExit := 0
+		var exit *exec.ExitError
+		if errors.As(runErr, &exit) {
+			expectedExit = exit.ExitCode()
+		}
+		if status != "exited" || exitCode == nil || *exitCode != expectedExit {
+			return unknown(errors.Join(runErr, errors.New("container completion was not confirmed")))
 		}
 	}
 	if err := command(cleanupCtx, "rm", id).Run(); err != nil {
@@ -174,15 +207,32 @@ func run(ctx context.Context, reservation string, c Config, afterInspect func())
 	return ConfirmedStopped, runErr
 }
 
-func inspect(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, name, instance string) (string, bool, error) {
+func profileArgs(reservation string, c Config, checkout string) []string {
+	args := []string{"-i", "--name", "commander-isolated-" + reservation, "--label", "agentcommander.instance=" + reservation,
+		"--pull", "never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--runtime", "runc", "--oom-kill-disable=false", "--no-healthcheck",
+		"--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777", "--workdir", "/workspace",
+		"--mount", "type=bind,src=" + checkout + ",dst=/workspace", "--entrypoint", c.Entrypoint, c.ImageID}
+	return append(args, c.Command...)
+}
+
+func inspect(ctx context.Context, command func(context.Context, ...string) *exec.Cmd, name, instance string, strict bool) (string, bool, string, *int, error) {
 	var entries []struct {
 		ID     string
 		Config struct{ Labels map[string]string }
-		State  struct{ Running *bool }
+		State  struct {
+			Running  *bool
+			Status   string
+			ExitCode *int
+		}
 	}
-	data, err := command(ctx, "inspect", name).Output()
-	if err != nil || json.NewDecoder(bytes.NewReader(data)).Decode(&entries) != nil || len(entries) != 1 || !containerID.MatchString(entries[0].ID) || entries[0].Config.Labels["agentcommander.instance"] != instance || entries[0].State.Running == nil {
-		return "", false, errors.New("container identity or state unavailable")
+	cmd := command(ctx, "inspect", name)
+	output := &boundedOutput{limit: 64 << 10}
+	cmd.Stdout = output
+	err := cmd.Run()
+	data := output.Bytes()
+	if err != nil || strict && !validCompletionInspection(data) || json.NewDecoder(bytes.NewReader(data)).Decode(&entries) != nil || len(entries) != 1 || !containerID.MatchString(entries[0].ID) || entries[0].Config.Labels["agentcommander.instance"] != instance || entries[0].State.Running == nil {
+		return "", false, "", nil, errors.New("container identity or state unavailable")
 	}
-	return entries[0].ID, *entries[0].State.Running, nil
+	return entries[0].ID, *entries[0].State.Running, entries[0].State.Status, entries[0].State.ExitCode, nil
 }
