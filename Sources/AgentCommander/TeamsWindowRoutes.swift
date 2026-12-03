@@ -44,15 +44,21 @@ extension CommanderOpenRequest.Item {
 }
 
 extension TeamsPagesState {
-    @MainActor func selectRouteItem(_ item: CommanderOpenRequest.Item, on server: String) {
+    /// `awaited` is true for a link's item, which no catalog checked: Knowledge looks for it, and
+    /// its version, and says so. A checked item opens as its row does.
+    @MainActor func selectRouteItem(_ item: CommanderOpenRequest.Item, on server: String, awaited: Bool = false) {
         switch item {
-        case .group(let id): selection.group = TeamsKey.make(id, on: server)
+        case .group(let id): selectReview(.group, id: id, on: server, linked: awaited)
         case .workspace(let id, let band, let card):
+            selectWorkspace(id, band: band?.teamsBand, card: card, on: server, linked: awaited)
+        case .host(let resource): selectReview(.host, id: resource, on: server, linked: awaited)
+        case .knowledge(let id, let version):
             let key = TeamsKey.make(id, on: server)
-            if let band { selection.band[key] = band.teamsBand }
-            if let card { selection.card = TeamsKey.make(card, on: key) }
-        case .host(let resource): selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): selection.knowledge = TeamsKey.make(id, on: server)
+            if awaited {
+                open(linkedKnowledge: key, version: version)
+            } else {
+                selection = selection.opening(knowledge: key, version: version)
+            }
         case .reputation(let resource):
             selection.searchServer = server
             selection.hit = TeamsKey.make(resource, on: server)

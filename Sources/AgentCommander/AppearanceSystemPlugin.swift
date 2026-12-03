@@ -35,11 +35,11 @@ struct AppearanceSystemPlugin: CommanderSystemPlugin {
     /// The system's display settings where the page shows them, then the theme, then the layout
     /// where a window follows the choice. They open the page.
     var preferenceSections: [PreferenceSectionContribution] {
-        [PreferenceSectionContribution("\(id).system", order: 100) { context in
+        [PreferenceSectionContribution("\(id).system", title: "System appearance", order: 100) { context in
             context.showsSystemAppearance ? AnyView(PreferenceSystemAppearanceSection()) : nil
         },
-         PreferenceSectionContribution("\(id).theme", order: 200) { AnyView(PreferenceThemeSection(context: $0)) },
-         PreferenceSectionContribution("\(id).layout", order: 300) { context in
+         PreferenceSectionContribution("\(id).theme", title: "Theme", order: 200) { AnyView(PreferenceThemeSection(context: $0)) },
+         PreferenceSectionContribution("\(id).layout", title: "Layout", order: 300) { context in
              context.chooseLayout.map { AnyView(PreferenceLayoutSection(choose: $0)) }
          }]
     }

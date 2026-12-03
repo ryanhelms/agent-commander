@@ -31,8 +31,10 @@ struct SettingsSystemPlugin: CommanderSystemPlugin {
 
     /// How a pending decision is presented, then what is recorded. They follow Appearance's.
     var preferenceSections: [PreferenceSectionContribution] {
-        [PreferenceSectionContribution("\(id).attention", order: 400) { AnyView(PreferenceAttentionSection(context: $0)) },
-         PreferenceSectionContribution("\(id).recording", order: 500) { context in
+        [PreferenceSectionContribution("\(id).attention", title: "Attention", order: 400) {
+            AnyView(PreferenceAttentionSection(context: $0))
+        },
+         PreferenceSectionContribution("\(id).recording", title: "Recording & retention", order: 500) { context in
              context.showsRecording ? AnyView(PreferenceRecordingSection(context: context)) : nil
          }]
     }

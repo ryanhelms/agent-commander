@@ -124,6 +124,21 @@ final class MultiplayerLiveModel {
     private(set) var posted: [String: String] = [:]
     @ObservationIgnored private var reviewLinks: [String: String] = [:]
 
+    /// A sent list and its retained children belong to one authenticated relay session.
+    struct FanoutViewer: Equatable {
+        let session: ObjectIdentifier
+        let handle: String
+    }
+
+    private struct FanoutListing {
+        let viewer: FanoutViewer
+        var rows: [MultiplayerFanout] = []
+        // A confirmed send can open before the next sent list returns it.
+        var awaiting: Set<String> = []
+    }
+
+    private var fanoutListings: [String: FanoutListing] = [:]
+    @ObservationIgnored private var fanoutReads: [String: Int] = [:]
     private(set) var fanouts: [String: [MultiplayerFanout]] = [:]
     var fanoutDraft = MultiplayerFanoutDraft()
     /// Fan-out winners, keyed by server and request (`MultiplayerWinnerStore.key`).
@@ -171,12 +186,15 @@ final class MultiplayerLiveModel {
         handovers = handovers.filter { online.contains($0.key) }
         reviews = reviews.filter { online.contains($0.key) }
         fanouts = fanouts.filter { online.contains($0.key) }
+        fanoutListings = fanoutListings.filter { online.contains($0.key) }
         guard !ids.isEmpty else { return }
         quietTask = Task {
             for id in ids where !Task.isCancelled {
                 let scoped = client.scoped(to: id)
                 if let listed = try? await scoped.handovers() { self.handovers[id] = self.merged(listed, on: id) }
-                if let rows = try? await scoped.sentRows() { self.take(sent: rows, on: id) }
+                let viewer = self.fanoutViewer(on: id)
+                let read = self.beginFanoutRead(on: id)
+                if let rows = try? await scoped.sentRows() { self.take(sent: rows, on: id, viewer: viewer, read: read) }
             }
             self.quietTask = nil
         }
@@ -452,10 +470,44 @@ final class MultiplayerLiveModel {
 
     // MARK: - Requests sent
 
-    private func take(sent rows: [MultiplayerJSON], on server: String) {
+    func fanoutViewer(on server: String) -> FanoutViewer? {
+        guard let tray, tray.server(server)?.showsSession == true, let session = tray.session(server),
+              let handle = session.statusDetail else { return nil }
+        return FanoutViewer(session: ObjectIdentifier(session), handle: handle)
+    }
+
+    /// The fan-outs sourced for the current account, used by the window's sent review.
+    func visibleFanouts(on server: String) -> [MultiplayerFanout] {
+        guard let listing = fanoutListings[server], listing.viewer == fanoutViewer(on: server) else { return [] }
+        return listing.rows
+    }
+
+    private func beginFanoutRead(on server: String) -> Int {
+        fanoutReads[server, default: 0] += 1
+        return fanoutReads[server, default: 0]
+    }
+
+    private func take(sent rows: [MultiplayerJSON], on server: String, viewer: FanoutViewer?, read: Int) {
         reviews[server] = rows.compactMap(MultiplayerSentRequest.init(json:)).filter { $0.action == MultiplayerSharePolicy.review }
-        let known = fanouts[server] ?? []
-        var listed: [MultiplayerFanout] = rows.compactMap { row in
+
+        // The tray keeps the results it already held, including the first response during startup.
+        let previous = fanouts[server] ?? []
+        let trayListed = Self.parseFanouts(rows, keepingChildrenFrom: previous)
+        let trayIDs = Set(trayListed.map(\.request))
+        fanouts[server] = previous.filter { !trayIDs.contains($0.request) } + trayListed
+
+        // The window adopts only a current read from the current authenticated viewer.
+        guard let viewer, fanoutReads[server] == read, fanoutViewer(on: server) == viewer else { return }
+        var listing = fanoutListings[server] ?? FanoutListing(viewer: viewer)
+        if listing.viewer != viewer { listing = FanoutListing(viewer: viewer) }
+        let listed = Self.parseFanouts(rows, keepingChildrenFrom: listing.rows)
+        listing.awaiting.subtract(listed.map(\.request))
+        listing.rows = listing.rows.filter { listing.awaiting.contains($0.request) } + listed
+        fanoutListings[server] = listing
+    }
+
+    private static func parseFanouts(_ rows: [MultiplayerJSON], keepingChildrenFrom known: [MultiplayerFanout]) -> [MultiplayerFanout] {
+        rows.compactMap { row in
             guard row.firstText("action")?.hasPrefix(MultiplayerSharePolicy.fanoutPrefix) == true,
                   var fanout = MultiplayerFanout(row) else { return nil }
             if fanout.children.isEmpty {
@@ -474,9 +526,19 @@ final class MultiplayerLiveModel {
             }
             return fanout
         }
-        // One just sent may not be listed yet.
-        listed = known.filter { mine in !listed.contains { $0.request == mine.request } } + listed
-        fanouts[server] = listed
+    }
+
+    /// The first sent read may run before status identifies the viewer. Use the existing query
+    /// once the account is available if this window has no scoped list for it yet.
+    func loadSentFanoutsIfNeeded() async {
+        guard let tray, let client else { return }
+        for server in tray.friendServers {
+            guard !Task.isCancelled, let viewer = fanoutViewer(on: server.id), fanoutListings[server.id]?.viewer != viewer else { continue }
+            let read = beginFanoutRead(on: server.id)
+            if let rows = try? await client.scoped(to: server.id).sentRows(), !Task.isCancelled {
+                take(sent: rows, on: server.id, viewer: viewer, read: read)
+            }
+        }
     }
 
     // MARK: - Review exchange
@@ -643,15 +705,23 @@ final class MultiplayerLiveModel {
     func sendFanout(_ draft: MultiplayerFanoutDraft, on server: String,
                     report: (@MainActor (_ failure: String?) -> Void)? = nil,
                     then: (@MainActor (MultiplayerFanout) -> Void)? = nil) -> Task<Void, Never>? {
-        guard draft.canSend, let tray else { return nil }
+        guard draft.canSend, let tray, let viewer = fanoutViewer(on: server) else { return nil }
         // The directory's order, so the columns read the same every time.
         let targets = fanoutTargets(on: server).filter { draft.targets.contains($0.id) }
             .map { (resource: $0.id, action: MultiplayerSharePolicy.ask) }
         guard targets.count >= MultiplayerFanoutDraft.targetRange.lowerBound else { return nil }
         return tray.act("Sending to \(targets.count) workers…", failing: "Couldn’t send the fan-out.", report: report) { client in
+            guard self.fanoutViewer(on: server) == viewer else { throw CancellationError() }
             var fanout = try await client.scoped(to: server).fanout(targets: targets, payload: draft.payload, name: draft.title)
+            guard self.fanoutViewer(on: server) == viewer else { return }
             fanout.at = fanout.at ?? self.clock()
             self.fanouts[server] = [fanout] + (self.fanouts[server] ?? []).filter { $0.request != fanout.request }
+            var listing = self.fanoutListings[server] ?? FanoutListing(viewer: viewer)
+            if listing.viewer != viewer { listing = FanoutListing(viewer: viewer) }
+            // An existing row was already listed; a new one starts as a confirmed send.
+            if !listing.rows.contains(where: { $0.request == fanout.request }) { listing.awaiting.insert(fanout.request) }
+            listing.rows = [fanout] + listing.rows.filter { $0.request != fanout.request }
+            self.fanoutListings[server] = listing
             then?(fanout)
         }
     }
@@ -660,10 +730,14 @@ final class MultiplayerLiveModel {
     /// the results are the latest; the tray's route and pages are left alone.
     func loadFanout(_ request: String, on server: String) async -> MultiplayerLoad<MultiplayerFanout> {
         guard let client else { return .failed(tray?.unavailable?.message ?? "The network helper isn’t available.") }
-        do { take(sent: try await client.scoped(to: server).sentRows(), on: server) } catch {
+        let viewer = fanoutViewer(on: server)
+        let read = beginFanoutRead(on: server)
+        do { take(sent: try await client.scoped(to: server).sentRows(), on: server, viewer: viewer, read: read) } catch {
             return .failed(MultiplayerShareModel.readFailure(error))
         }
-        guard let fanout = fanout(request, on: server) else { return .failed("Commander can’t find this fan-out any more.") }
+        guard fanoutViewer(on: server) == viewer, let fanout = fanout(request, on: server) else {
+            return .failed("Commander can’t find this fan-out any more.")
+        }
         return .loaded(fanout)
     }
 

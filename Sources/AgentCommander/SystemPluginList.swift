@@ -93,6 +93,8 @@ extension SystemPlugins {
         agentsPresentation(for: ui).consoleIntents
     }
 
+    @MainActor static func runDraftServiceChanged(in ui: CockpitPresentationState) { ui.serviceEndpointChanged() }
+
     @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
         agentsPresentation(for: ui).newRun
     }
@@ -224,8 +226,9 @@ extension CockpitScreen {
 }
 
 extension CockpitScreen {
-    var runForm: AnyView { AnyView(newRun.view) }
+    var runForm: AnyView { AnyView(newRun.view.id(ui.newRunDraftRevision)) }
     var runFormCrumbs: [String] { newRun.crumbs }
+    var activeEndpoint: String? { shell?.sessions.hosts?.entries.first(where: \.isInUse)?.destination }
 
     func openNewRun(in projectKey: String?) { newRun.open(in: projectKey.flatMap(content.project)) }
     func startComposing(in projectKey: String? = nil) { newRun.compose(in: projectKey.flatMap(content.project)) }
@@ -262,6 +265,8 @@ extension ShellNetwork {
 }
 
 extension SystemPlugins {
+    static var networkPeoplePlace: String { NetworkPlace.people }
+
     /// Sends the tray's Teams pages through their own window routes.
     static func teamsTrayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
         CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
@@ -376,8 +381,9 @@ extension WindowSessions {
         request.destination(in: catalog).show(in: ui, sessions: self)
     }
 
-    func openNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState) {
-        networkSession?.openWindowItem(item, on: server, in: ui)
+    func openNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState,
+                               awaited: Bool = false) {
+        networkSession?.openWindowItem(item, on: server, in: ui, awaited: awaited)
     }
 
     /// True once the live window filed its sessions, so it files them once.
@@ -596,8 +602,8 @@ extension SystemPlugins {
     }
 
     @MainActor static func selectWindowRoute(_ item: CommanderOpenRequest.Item, in ui: CockpitPresentationState,
-                                            on server: String) {
-        teamsWindowState(in: ui).pages.selectRouteItem(item, on: server)
+                                            on server: String, awaited: Bool = false) {
+        teamsWindowState(in: ui).pages.selectRouteItem(item, on: server, awaited: awaited)
     }
 }
 

@@ -9,6 +9,7 @@ final class AgentsStore {
     var serviceGeneration: Int { service.generation }
     var connection: ServiceConnection.State { service.state }
     var runs: [Run] = []
+    private(set) var networkOperations = NetworkOperationRecords()
     let agentsSession: AgentsWindowSession
     var selectedID: String? { agentsSession.selectedID }
     var notice: String?
@@ -81,6 +82,7 @@ final class AgentsStore {
         unknownProjectsAsked = []
         guard change == .switched else { return }
         runs = []
+        networkOperations = NetworkOperationRecords()
         // The last service's projects are not this one's.
         projects = []
         projectCatalog = .unknown
@@ -114,6 +116,9 @@ final class AgentsStore {
     func follow(sections: (@MainActor @Sendable (AGUIValue?) -> Void)? = nil) async {
         guard !Task.isCancelled else { return }
         let generation = serviceGeneration
+        let endpoint = service.endpoint.selection
+        var lastNetworkSection: AGUIValue?
+        var readNetworkSection = false
         await refresh(allowStart: true)
         while !Task.isCancelled, generation == serviceGeneration {
             do {
@@ -130,15 +135,25 @@ final class AgentsStore {
                 } else {
                     receiveSections = nil
                 }
-                for try await latest in await api.watchRuns(sections: receiveSections) {
-                    guard !Task.isCancelled, generation == serviceGeneration else { return }
+                for try await latest in await api.watchWorkspace(expecting: endpoint, sections: receiveSections) {
+                    guard !Task.isCancelled, generation == serviceGeneration, endpoint == service.endpoint.selection else { return }
                     receivedStreamState = true
                     usingLegacyService = false
-                    apply(latest)
+                    let section = endpoint.remote == nil ? NetworkOperationRecords.section(in: latest.pluginSections) : nil
+                    if !readNetworkSection || section != lastNetworkSection {
+                        readNetworkSection = true
+                        lastNetworkSection = section
+                        let operations = NetworkOperationRecords(section: section)
+                        if networkOperations != operations { networkOperations = operations }
+                    }
+                    apply(latest.runs)
                 }
             } catch AGUIStreamError.unsupported {
                 guard !Task.isCancelled, generation == serviceGeneration else { return }
                 usingLegacyService = true
+                readNetworkSection = false
+                lastNetworkSection = nil
+                networkOperations = NetworkOperationRecords()
                 await refresh()
             } catch {
                 guard !Task.isCancelled, generation == serviceGeneration else { return }
@@ -551,6 +566,8 @@ final class AgentsWindowSession {
     private(set) var selectedID: String?
     @ObservationIgnored fileprivate weak var store: AgentsStore?
     @ObservationIgnored private var linkTask: Task<Void, Never>?
+    private var reviewServiceSelection = 0
+    private var projectRunReviews: [String: NeedsYouReviewState] = [:]
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -579,6 +596,24 @@ final class AgentsWindowSession {
 
     func reconcileSelection(in runs: [Run]) {
         if selectedRun(in: runs) == nil { select(runs.last?.id) }
+    }
+
+    var showsRemoteRunPaths: Bool { store?.service.host != nil }
+
+    /// Each project keeps its review by its navigation key on this service. A switch hides
+    /// the previous endpoint’s presentation, even if it lists the same project key.
+    func projectRunReview(for key: String) -> NeedsYouReviewState {
+        guard reviewServiceSelection == (store?.service.selection ?? 0) else { return NeedsYouReviewState() }
+        return projectRunReviews[key] ?? NeedsYouReviewState()
+    }
+
+    func setProjectRunReview(_ review: NeedsYouReviewState, for key: String) {
+        let selection = store?.service.selection ?? 0
+        if reviewServiceSelection != selection {
+            projectRunReviews.removeAll()
+            reviewServiceSelection = selection
+        }
+        projectRunReviews[key] = review
     }
 
     /// Resolves the newest routed link against this window's current service. The caller

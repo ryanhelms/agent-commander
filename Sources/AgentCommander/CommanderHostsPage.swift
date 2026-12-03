@@ -2,7 +2,7 @@ import SwiftUI
 
 // The Hosts page: the services this app can talk to, and the choice of one.
 //
-//   Molecule   HostListRow (SetupPages.swift), FactColumn, Callout, ThemeStatus
+//   Molecule   HostListRow (SetupPages.swift), FactColumn, RecoveryNote, ThemeStatus
 //   Organisms  CommanderHostList     This Mac, then each headless host; choosing a row shows it
 //              CommanderHostDetail   the shown host's facts, its trouble, and the one action
 //   Page       CommanderHostsPage    WorkspacePage: CollectionInspector(host list | host detail)
@@ -99,9 +99,12 @@ struct CommanderHostList: View {
                 .accessibilityIdentifier("host-row-\(item.id)")
             }
             if let listError {
-                Callout(symbol: "exclamationmark.triangle", title: "The host list can’t be read", detail: listError,
-                        tone: .attention)
-                    .padding(.horizontal, Space.xs).padding(.top, Space.s)
+                RecoveryNote(recovery: SetupRecovery(problem: "The host list can’t be read.",
+                                                     next: "Choose Refresh to read it again.",
+                                                     output: listError, tone: .attention),
+                             outputLines: 4)
+                    .padding(.horizontal, Space.l - 1).padding(.top, Space.s)
+                    .accessibilityIdentifier("hosts-list-recovery")
             }
             ThemeRegionRule().padding(.horizontal, 14).padding(.top, 14)
             HStack(spacing: Space.m) {
@@ -170,6 +173,23 @@ struct CommanderHostDetail: View {
         }
     }
 
+    /// A host that failed or dropped, as two sentences that name the footer's one action, with
+    /// agentctl's own detail as output. Nil for a host with nothing to recover from.
+    static func recovery(for entry: CommanderHostEntry) -> SetupRecovery? {
+        guard !entry.isLocal, let detail = entry.detail else { return nil }
+        switch entry.state {
+        case .failed:
+            return SetupRecovery(problem: "Agent Commander couldn’t connect to \(entry.name).",
+                                 next: "Fix what agentctl reports, then choose Try again.", output: detail)
+        case .disconnected:
+            return SetupRecovery(problem: "The SSH connection to \(entry.name) dropped.",
+                                 next: "Wait while agentctl retries, or choose Disconnect to return to This Mac.",
+                                 output: detail, tone: .attention)
+        default:
+            return nil
+        }
+    }
+
     var body: some View {
         let inset = theme.space.sectionInset + 1
         VStack(alignment: .leading, spacing: 0) {
@@ -202,11 +222,10 @@ struct CommanderHostDetail: View {
                 }
             }
             .padding(.horizontal, inset).padding(.vertical, theme.space.bandTop + 2)
-            if let detail = entry.detail, entry.state == .failed || entry.state == .disconnected {
-                Callout(symbol: entry.stateSymbol,
-                        title: entry.state == .failed ? "\(entry.name) can’t be used" : "\(entry.name) is disconnected",
-                        detail: detail, tone: .attention)
+            if let recovery = Self.recovery(for: entry) {
+                RecoveryNote(recovery: recovery)
                     .padding(.horizontal, inset).padding(.bottom, theme.space.bandTop + 2)
+                    .accessibilityIdentifier("host-recovery")
             }
             ThemeRegionRule()
             HStack(spacing: 10) {
@@ -220,6 +239,7 @@ struct CommanderHostDetail: View {
                     .help(Self.noteHelp(for: entry) ?? "")
                 Spacer(minLength: Space.m)
                 action
+                    .fixedSize(horizontal: entry.state == .failed || entry.state == .disconnected, vertical: false)
             }
             .padding(.horizontal, inset)
             .frame(minHeight: theme.space.controlHeightLarge + 31)

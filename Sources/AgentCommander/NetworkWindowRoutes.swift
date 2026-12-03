@@ -19,6 +19,9 @@ enum NetworkWindowRoutes {
         guard model.server(server) != nil else { return false }
         let share = model.share, teams = share.teams
         switch item {
+        // Only a People link opens a person, and its page checks the visible list. A checked
+        // request never has one.
+        case .person, .grant: return false
         case .approval(let id): return share.approvals[server]?.contains { $0.id == id } == true
         case .handoff(let request): return share.handoff(request, on: server) != nil
         case .fanout(let request): return share.live.fanouts[server]?.contains { $0.id == request } == true
@@ -26,22 +29,46 @@ enum NetworkWindowRoutes {
         case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
         case .host(let resource):
             return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-        case .knowledge(let id): return teams.item(id, on: server) != nil
+        case .knowledge(let id, _): return teams.item(id, on: server) != nil
         case .remoteWorker(let resource): return remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
         case .review(let request): return share.live.review(request, on: server) != nil
         case .thread, .audit, .reputation, .server, .needsYou: return true
         }
     }
 
+    /// `awaited` is true for a link's item, which no catalog checked. Its page looks for it in the
+    /// live lists and says "Looking", then "Not found". A checked item opens as its row does.
     @MainActor static func show(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState,
-                                state: NetworkPagesLiveState, model: MultiplayerModel) {
+                                state: NetworkPagesLiveState, model: MultiplayerModel, awaited: Bool = false) {
         let network = LiveNetworkIntents(model: model, state: state, go: { ui.shellPlace = $0 })
         switch item {
-        case .approval(let id): state.open(.share(server, .approval(id)))
-        case .handoff(let request): network.openWork(.handoff, request: request, on: server)
-        case .thread(let request, let title): network.openThread(request, title: title, on: server)
-        case .audit(let resource): network.openAudit(resource, on: server)
-        case .fanout(let request): network.openWork(.fanout, request: request, on: server)
+        case .approval(let id):
+            if awaited { state.open(linkedApproval: id, on: server) } else { state.open(.share(server, .approval(id))) }
+        // A person opens only from a People link. Nothing is selected for one that was checked.
+        case .person(let handle):
+            if awaited { state.open(linkedFriend: handle, on: server) }
+        case .grant(let grant):
+            if awaited { network.openLinkedGrant(grant, on: server) }
+        case .handoff(let request):
+            if awaited { state.open(linkedHandoff: request, on: server) } else { network.openWork(.handoff, request: request, on: server) }
+        case .thread(let request, let title):
+            if awaited {
+                network.openLinkedThread(request, on: server)
+            } else {
+                network.openThread(request, title: title, on: server)
+            }
+        case .audit(let resource):
+            if awaited {
+                network.openLinkedAudit(resource, on: server)
+            } else {
+                network.openAudit(resource, on: server)
+            }
+        case .fanout(let request):
+            if awaited {
+                network.openLinkedFanout(request, on: server)
+            } else {
+                network.openWork(.fanout, request: request, on: server)
+            }
         case .remoteWorker(let resource): zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
         // The wall's review row opens the review on Hand-offs.
         case .review(let request): network.openWork(.review, request: request, on: server)

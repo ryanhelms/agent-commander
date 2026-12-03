@@ -26,13 +26,21 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
         // The workspaces and the admin's requests are the network's.
         let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
+        let linkedKey = state.requestedPlace.flatMap(TeamsPlace.linkedWorkspaceKey)
         let teams = network.workspaces.map { workspace in
-            CommanderPlace(id: LiveShell.team(workspace), title: workspace.name.multiplayerDisplay,
+            let place = LiveShell.team(workspace)
+            let key = TeamsPlace.workspaceKey(of: place)
+            let selection = key == linkedKey ? state.requestedPlace ?? place : place
+            return CommanderPlace(id: selection, title: workspace.name.multiplayerDisplay,
                            mark: .letter(String(workspace.name.prefix(1)).uppercased()),
                            count: workspace.claimCount, countNoun: workspace.claimCount == 1 ? "claim" : "claims")
         }
         // The Workspaces row stands in while the person works in no workspace.
-        let workspaces = teams.isEmpty ? [SystemPlugins.row(LiveShell.workspaces, "Workspaces", "rectangle.3.group")] : teams
+        var workspaces = teams.isEmpty ? [SystemPlugins.row(LiveShell.workspaces, "Workspaces", "rectangle.3.group")] : teams
+        if let place = state.requestedPlace,
+           (place == TeamsPlace.workspaceLink || linkedKey != nil), !workspaces.contains(where: { $0.id == place }) {
+            workspaces.append(SystemPlugins.row(place, "Workspace link", "link"))
+        }
         let mode = CommanderMode(id: "teams", title: "Teams", symbol: "rectangle.3.group",
                                  sections: LiveShell.teamsSections(workspaces: workspaces.map(\.id), isAdmin: network.isAdmin))
         return NavigationContribution(mode: mode, order: 400,

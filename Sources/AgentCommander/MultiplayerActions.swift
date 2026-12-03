@@ -197,13 +197,14 @@ extension MultiplayerModel {
 
     /// Posts a comment to a request's thread. The ID is the request's. Read the thread again with
     /// `share.loadThread(_:on:)` to show it.
-    func postComment(_ text: String, to request: String, on server: String) async -> MultiplayerActionResult {
+    func postComment(_ text: String, to request: String, on server: String,
+                     whileCurrent: (@MainActor () -> Bool)? = nil) async -> MultiplayerActionResult {
         let lead = "Couldn’t post the comment."
         guard MultiplayerShareModel.canPost(comment: text) else {
             return refused(request, server, lead, text.count > 4000 ? "Keep it under 4,000 characters." : "Write a comment first.")
         }
         return await result(id: request, server: server, failing: lead) {
-            share.postComment(text, to: request, on: server, report: $0)
+            share.postComment(text, to: request, on: server, report: $0, whileCurrent: whileCurrent)
         }
     }
 

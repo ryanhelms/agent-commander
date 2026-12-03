@@ -182,8 +182,9 @@ struct BackgroundStack: View {
     static let moreID = "background:more"
 
     var body: some View {
-        // The reported-progress age is the one thing here that changes without a new record.
-        if access.isConnected, jobs.contains(where: { $0.progress != nil && TaskState(api: $0.state).isActiveTurn }) {
+        // A progress report or a processing operation can go stale without a new record.
+        if access.isConnected, NetworkOperationLine.needsClock(jobs)
+            || jobs.contains(where: { $0.progress != nil && TaskState(api: $0.state).isActiveTurn }) {
             TimelineView(.periodic(from: .now, by: 5)) { context in stack(now: context.date) }
         } else {
             stack(now: Date())
@@ -289,6 +290,8 @@ struct BackgroundStack: View {
                 origin(job, "from \(job.name)'s record, by message ID")
             case .integration:
                 origin(job, "from the run's record, by integration ID")
+            case .networkOperation:
+                origin(job, "from this run’s Network record, by operation ID")
             case .providerChild, .command:
                 // The exit summary the full record holds, then where the state was read from.
                 // Under the hide-secrets setting it is drawn masked, with Reveal.

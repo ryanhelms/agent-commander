@@ -65,10 +65,55 @@ struct NetworkGrantInspector: View {
 
 // MARK: - Directory
 
+/// The resource as offered by one relay. A public resource ID alone can occur on another relay.
+struct NetworkDirectoryTarget: Equatable, Sendable {
+    let server: String
+    let resource: String
+
+    var rowID: String { "\(server.utf8.count):\(server)\(resource)" }
+
+    init(server: String, resource: String) {
+        self.server = server
+        self.resource = resource
+    }
+
+    init?(composer: NetworkComposer?) {
+        switch composer {
+        case .consult(let server, let resource)?, .handoff(let server, let resource)?,
+             .reviewRequest(let server, let resource)?, .watch(let server, let resource)?:
+            self.init(server: server, resource: resource)
+        default:
+            return nil
+        }
+    }
+
+    init?(accessRoute: MultiplayerTrayRoute) {
+        guard case .share(let server, .requestAccess(let resource)) = accessRoute else { return nil }
+        self.init(server: server, resource: resource)
+    }
+
+    func listed(in rows: [NetworkDirectoryRow]) -> NetworkDirectoryRow? {
+        rows.first { $0.target == self }
+    }
+}
+
+extension NetworkDirectoryRow {
+    var target: NetworkDirectoryTarget { NetworkDirectoryTarget(server: server, resource: entry.id) }
+}
+
+extension WindowFocus {
+    var offeredResourceRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "offered-resource") }
+    var offeredResourcePicker: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "offered-resource-picker") }
+}
+
 struct NetworkDirectoryTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkDirectoryRow]
-    let selected: String?
+    let selected: NetworkDirectoryTarget?
+    var compact = false
+    var returnTo: NeedsYouReviewState.Return? = nil
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
     let select: (NetworkDirectoryRow) -> Void
 
     private static let name = ShellColumn(title: "resource")
@@ -77,36 +122,47 @@ struct NetworkDirectoryTable: View {
     private static let access = ShellColumn(title: "your access", width: 84)
 
     var body: some View {
-        ShellTable(columns: [Self.name, Self.owner, Self.agent, Self.access], items: rows,
+        ShellTable(columns: compact ? [Self.name, Self.access] : [Self.name, Self.owner, Self.agent, Self.access], items: rows,
                    empty: "No friend has published a resource yet. When one does, it shows here with what it offers.") { row in
             let entry = row.entry
-            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows what it offers",
-                          select: { select(row) }) {
+            ShellTableRow(isSelected: row.target == selected, spoken: spoken(row), hint: "Shows what it offers",
+                          select: { select(row) }, focus: (scope: focus, voiceOver: spokenRow, key: row.target.rowID)) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: entry.kind),
                                     tone: entry.granted.isEmpty ? .neutral : .working, size: 20)
-                    ShellCellText(title: entry.name.multiplayerDisplay, detail: actions(entry))
+                    ShellCellText(title: entry.name.multiplayerDisplay,
+                                  detail: compact ? "\(owner(row)), \(row.serverName)" : actions(entry))
                 }
                 .shellCell(Self.name)
-                ShellPersonCell(name: entry.owner.isEmpty ? "a friend" : entry.owner.multiplayerDisplay,
-                                serverID: row.server, serverName: row.serverName)
-                    .shellCell(Self.owner)
-                Group {
-                    if let chip = entry.capabilities, chip.headline != nil {
-                        MultiplayerAgentChip(capabilities: chip)
-                    } else {
-                        Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
-                            .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                if !compact {
+                    ShellPersonCell(name: owner(row),
+                                    serverID: row.server, serverName: row.serverName)
+                        .shellCell(Self.owner)
+                    Group {
+                        if let chip = entry.capabilities, chip.headline != nil {
+                            MultiplayerAgentChip(capabilities: chip)
+                        } else {
+                            Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
+                                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                        }
                     }
+                    .shellCell(Self.agent)
                 }
-                .shellCell(Self.agent)
                 MultiplayerStateLabel(lamp: entry.granted.isEmpty ? (row.isWaiting ? .waiting : .off) : .on,
                                       text: row.access.title, tone: row.access.tone)
                     .shellCell(Self.access)
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-directory-\(row.id)")
+            .id(row.target.rowID)
+            .modifier(NeedsYouRowReveal(id: returnTo.flatMap {
+                $0.id == row.target.rowID ? "network-directory-return-\($0.token)" : nil
+            }))
         }
+    }
+
+    private func owner(_ row: NetworkDirectoryRow) -> String {
+        row.entry.owner.isEmpty ? "a friend" : row.entry.owner.multiplayerDisplay
     }
 
     /// The actions a row names: what is granted, then how many more are offered.
@@ -119,75 +175,184 @@ struct NetworkDirectoryTable: View {
     }
 
     private func spoken(_ row: NetworkDirectoryRow) -> String {
-        "\(row.entry.name.multiplayerDisplay), \(row.entry.owner.multiplayerDisplay) on \(row.serverName), \(row.access.title)"
+        "\(row.entry.name.multiplayerDisplay), \(owner(row)) on \(row.serverName), \(row.access.title)"
     }
 }
 
-/// Network, Directory.
+/// The Directory list and the exact resource opened in review.
 struct NetworkDirectoryPage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
+    @AccessibilityFocusState private var spokenPicker: String?
     let pages: NetworkPages
 
+    /// The fallback aside for a hosted form opened before a Directory row was selected.
+    static let asideKey = "network.directory.resource"
+
+    private var asking: NetworkDirectoryTarget? { NetworkDirectoryTarget(accessRoute: pages.content.route) }
+    private var target: NetworkDirectoryTarget? { asking ?? pages.selection.directory }
+
     var body: some View {
-        let state = pages.content, actions = pages.actions
-        let rows = state.directoryRows
-        let chosen = selected(in: rows)
-        let composer = NetworkComposerPanel.isShown(pages) ? resourceComposer : nil
-        // A resource's composer opens in the aside, not on the page.
+        Group {
+            if let focus = pages.focus {
+                page(focus)
+            } else {
+                WindowFocusHolder { page($0) }
+            }
+        }
+        .onChange(of: asking, initial: true) { _, asking in
+            if let asking, asking != pages.selection.directory {
+                var selection = pages.selection
+                selection.directory = asking
+                pages.actions.select(selection)
+            }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let rows = pages.content.directoryRows
+            let review = pages.selection.directoryReview
+            let legacyForm = target == nil && NetworkDirectoryTarget(composer: pages.selection.composer) != nil
+                && NetworkComposerPanel.isShown(pages)
+            overview(rows, review: review, focus: focus.offeredResourceRows, legacyForm: legacyForm)
+                .disabled(target != nil)
+                .accessibilityHidden(target != nil)
+                .overlay(alignment: .topLeading) {
+                    if let target {
+                        let shown = NeedsYouReviewLayout.shown(review.mode(for: target.rowID), width: width)
+                        detail(target, rows: rows, shown: shown, width: width, focus: focus.offeredResourcePicker)
+                    }
+                }
+        }
+    }
+
+    private func overview(_ rows: [NetworkDirectoryRow], review: NetworkApprovalReviewState, focus: WindowFocusScope,
+                          legacyForm: Bool) -> some View {
         NetworkPageScaffold(place: NetworkPlace.directory, pages: pages, showsComposerInline: false) {
             VStack(alignment: .leading, spacing: Space.s) {
                 ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
-                NetworkDirectoryTable(rows: rows, selected: chosen?.id) { row in
-                    var next = pages.selection
-                    next.directory = row.id
-                    actions.select(next)
-                }
+                NetworkDirectoryTable(rows: rows, selected: target, returnTo: review.returnTo, focus: focus, spokenRow: $spokenRow, select: open)
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.target.rowID),
+                                                       isCovered: target != nil || legacyForm, rows: focus, voiceOver: $spokenRow))
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: composer != nil || chosen != nil,
-                       label: composer?.title ?? chosen?.entry.name.multiplayerDisplay ?? "Resource") {
-                if composer != nil {
-                    NetworkComposerPanel(pages: pages)
-                } else {
-                    inspector(chosen)
-                }
+            .pageAside(widthKey: Self.asideKey, isPresented: legacyForm, label: pages.selection.composer?.title ?? "Resource") {
+                NetworkComposerPanel(pages: pages)
             }
         }
     }
 
-    /// The width key of the Directory aside: a resource, its access request and its composers share it.
-    static let asideKey = "network.directory.resource"
+    private func detail(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow], shown: NeedsYouReviewMode,
+                        width: CGFloat, focus: WindowFocusScope) -> some View {
+        HStack(spacing: 0) {
+            if shown == .aside {
+                compactList(target, rows: rows, focus: focus).frame(width: NeedsYouReviewLayout.listWidth)
+                ThemeRule(vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                NeedsYouReviewBar(shown: shown, mode: pages.selection.directoryReview.mode(for: target.rowID),
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                                 origin: "Directory", identifier: "network-directory-review", subject: "resource") { action in
+                    switch action {
+                    case .close: close(target, rows: rows)
+                    case .setMode(let mode):
+                        var selection = pages.selection
+                        selection.directoryReview.setMode(mode, for: target.rowID)
+                        pages.actions.select(selection)
+                    case .copy, .answer, .choose, .openSource: break
+                    }
+                }
+                .id(asking == target || composer(for: target) != nil)
+                ThemeRule()
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        alert
+                        inspector(target, row: target.listed(in: rows))
+                    }
+                    .frame(maxWidth: shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("network-directory-detail")
+            .id(target.rowID)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+    }
 
-    /// A composer opened from a resource here: Consult, Hand off, Request review or Watch. The page's
-    /// other composers are not this page's.
-    private var resourceComposer: NetworkComposer? {
-        switch pages.selection.composer {
-        case .consult?, .handoff?, .reviewRequest?, .watch?: pages.selection.composer
-        default: nil
+    private func compactList(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow], focus: WindowFocusScope) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
+                .padding(theme.space.sectionInset)
+            ThemeRule()
+            ScrollViewReader { scroll in
+                ScrollView(.vertical) {
+                    NetworkDirectoryTable(rows: rows, selected: target, compact: true, focus: focus, spokenRow: $spokenPicker, select: open)
+                        .padding(theme.space.sectionInset)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: target.rowID, initial: true) { _, id in scroll.scrollTo(id) }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier("network-directory-compact")
+    }
+
+    @ViewBuilder private var alert: some View {
+        let state = pages.content
+        if let working = state.working {
+            ShellAlertBand(kind: .progress, text: working)
+        } else if let failure = state.failure {
+            ShellAlertBand(kind: .failure, text: failure, dismiss: pages.actions.dismissFailure)
+        } else if let notice = state.notice {
+            ShellAlertBand(kind: .success, text: notice, dismiss: pages.actions.dismissNotice)
         }
     }
 
-    private func select(directory id: String?) {
-        var next = pages.selection
-        next.directory = id
-        pages.actions.select(next)
+    private func composer(for target: NetworkDirectoryTarget) -> NetworkComposer? {
+        let composer = pages.selection.composer
+        return NetworkDirectoryTarget(composer: composer) == target ? composer : nil
     }
 
-    /// The entry being asked for wins; otherwise the row the person chose.
-    private func selected(in rows: [NetworkDirectoryRow]) -> NetworkDirectoryRow? {
-        if let page = pages.content.sharePage, case .requestAccess(let resource) = page.page {
-            return rows.first { $0.server == page.server && $0.entry.id == resource }
+    private func open(_ row: NetworkDirectoryRow) {
+        let target = row.target
+        if let asking, asking != target { pages.actions.back() }
+        var selection = pages.selection
+        if let composing = NetworkDirectoryTarget(composer: selection.composer), composing != target {
+            selection.composer = nil
         }
-        return rows.first { $0.id == pages.selection.directory }
+        selection.directory = target
+        if selection != pages.selection { pages.actions.select(selection) }
     }
 
-    @ViewBuilder private func inspector(_ row: NetworkDirectoryRow?) -> some View {
+    private func close(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow]) {
+        if asking == target {
+            pages.actions.back()
+        } else if composer(for: target) != nil {
+            pages.actions.closeComposer()
+        } else {
+            var selection = pages.selection
+            selection.directory = nil
+            if let returning = target.listed(in: rows) ?? rows.first {
+                selection.directoryReview.close(returning.target.rowID)
+            }
+            pages.actions.select(selection)
+        }
+    }
+
+    @ViewBuilder private func inspector(_ target: NetworkDirectoryTarget, row: NetworkDirectoryRow?) -> some View {
         let state = pages.content, actions = pages.actions
         if let row {
-            let asking = state.sharePage.map { $0.server == row.server && $0.page == .requestAccess(resource: row.entry.id) } ?? false
-            if asking {
+            if asking == target {
                 NetworkInspector(title: "Request access", serverID: row.server, serverName: row.serverName,
-                                 note: pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil,
-                                 close: actions.back) {
+                                 note: pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil) {
                     MultiplayerRequestAccessPage(entry: row.entry, draft: pages.drafts.access)
                 } footer: {
                     Button("Cancel", action: actions.back).buttonStyle(MultiplayerTrayButtonStyle())
@@ -195,9 +360,18 @@ struct NetworkDirectoryPage: View {
                         .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                         .disabled(state.isBusy || !pages.drafts.access.wrappedValue.canSend)
                 }
+            } else if let composer = composer(for: target), let host = pages.composerHost {
+                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ShellBandHeading(title: composer.title)
+                        host(composer)
+                    }
+                    .padding(theme.space.sectionInset)
+                    .id(composer)
+                    .accessibilityIdentifier("network-composer")
+                }
             } else {
-                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                                 note: nil, close: { select(directory: nil) }) {
+                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName) {
                     MultiplayerDirectoryPage(entries: [row.entry], isBusy: state.isBusy || state.server(row.server)?.isOnline != true,
                                              isWaiting: { _ in row.isWaiting },
                                              onRequest: { actions.requestAccess($0, row.server) },
@@ -220,10 +394,19 @@ struct NetworkDirectoryPage: View {
                 }
             }
         } else {
-            // The resource left the directory while it was open.
-            NetworkInspector(title: "Resource", close: { select(directory: nil) }) {
-                ShellNote(text: "This resource is no longer offered.", lamp: .off)
+            let loading = !state.hasLoaded
+            NetworkInspector(title: "Resource", serverID: target.server, serverName: state.serverName(target.server),
+                             state: loading ? (.waiting, "Looking", .neutral) : (.off, "No longer offered", .neutral)) {
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ThemeSummaryLine(label: "Resource", value: target.resource.multiplayerDisplay)
+                        ThemeSummaryLine(label: "Server", value: target.server.multiplayerDisplay)
+                        NetworkInspectorNote(text: loading ? "Looking for this resource in the Directory…"
+                                             : "This resource is no longer offered on this server.", lamp: loading ? .waiting : .off)
+                    }
+                }
             }
+            .accessibilityIdentifier("network-directory-unlisted")
         }
     }
 }
@@ -234,7 +417,10 @@ struct NetworkApprovalTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkApprovalRow]
     let selected: String?
-    /// Opens the request in the page's aside, where it is answered.
+    /// The rows' leaves in the window's keyboard focus, and where VoiceOver's focus on a row is
+    /// kept, so a closed review can hand both back to its row. Nil draws rows that take neither.
+    var focus: (rows: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding)? = nil
+    /// Opens the request in its review, where it is answered.
     let open: (NetworkApprovalRow) -> Void
 
     private static let who = ShellColumn(title: "from", width: NetworkLayout.personColumn)
@@ -249,7 +435,8 @@ struct NetworkApprovalTable: View {
                           spoken: "\(row.approval.headline), \(row.resourceName) on \(row.serverName)"
                             + NetworkSpoken.suffix(row.answer.map(row.approval.outcomeTitle)
                                                    ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
-                          hint: "Shows the request and the grant it runs under", select: { open(row) }, trailing: Self.verbs) {
+                          hint: "Shows the request and the grant it runs under", select: { open(row) }, trailing: Self.verbs,
+                          focus: focus.map { (scope: $0.rows, voiceOver: $0.voiceOver, key: row.id) }) {
                 ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
                 ShellCellText(title: row.approval.headline,
                               detail: row.result?.rowText
@@ -270,6 +457,10 @@ struct NetworkApprovalTable: View {
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-approval-\(row.id)")
+            // The link opens this approval here and nothing more: no answer travels with it.
+            .contextMenu {
+                Button("Copy Link to Approval") { NetworkApprovalLink.copy(approval: row.approval.id, on: row.server) }
+            }
         }
     }
 }
@@ -330,27 +521,54 @@ struct NetworkAccessTable: View {
     }
 }
 
-/// Network, Approvals.
+/// Network, Approvals. An approval opens in its review: beside the tables in the page's aside, or
+/// as a full view over the page, chosen per approval (NetworkApprovalReview.swift). In a window
+/// too narrow for both, it is the full view. An access request and the grant sheet stay in the aside.
 struct NetworkApprovalsPage: View {
+    @Environment(\.theme) private var theme
     let pages: NetworkPages
+    /// The approval row VoiceOver is on. The keyboard's row is the window's (`approvalRows`).
+    @AccessibilityFocusState private var spokenRow: String?
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus) }
+    }
+
+    /// The page with the open approval beside it, or under its full view. The page stays in place
+    /// under a full view, so closing it returns to the same row at the same scroll position.
+    private func reviewed(width: CGFloat, _ focus: WindowFocus) -> some View {
         let state = pages.content, actions = pages.actions
         let approvals = state.approvalRows, access = state.accessRows
         let opened = openApproval(in: approvals)
         let request = opened == nil ? access.first(where: { $0.id == pages.selection.access }) : nil
-        NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
+        // The approval the route names is the review, unless the grant sheet or an access request has the aside.
+        let key = pages.selection.grant == nil && request == nil ? openKey : nil
+        let review = pages.selection.approvalReview
+        let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+        let covered = isAsidePresented(opened: opened, request: request)
+        return NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
             VStack(alignment: .leading, spacing: Space.l) {
                 VStack(alignment: .leading, spacing: Space.s) {
                     // An answered row still shows its outcome, but it no longer waits and isn't counted.
                     ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
                                      note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
                     NetworkApprovalTable(rows: approvals, selected: opened?.id,
+                                         focus: (rows: focus.approvalRows, voiceOver: $spokenRow),
                                          open: {
                                              // One thing in the aside: an open grant sheet or access request gives way.
                                              select(access: nil)
                                              actions.openApproval($0.approval.id, $0.server)
                                          })
+                        .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: approvals.map(\.id),
+                                                           isCovered: covered, rows: focus.approvalRows, voiceOver: $spokenRow))
                 }
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
@@ -364,11 +582,79 @@ struct NetworkApprovalsPage: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: isAsidePresented(opened: opened, request: request),
+            .pageAside(widthKey: Self.asideKey, isPresented: covered && shown != .full,
                        label: pages.selection.grant != nil ? "Share" : request != nil ? "Access request" : "Approval") {
-                aside(opened: opened, request: request)
+                aside(opened: opened, request: request, width: width)
             }
         }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay {
+            if shown == .full, let key {
+                fullReview(opened, key: key, width: width).id(key).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    /// The route's approval as its row's ID, `server/approval`, whether or not a list holds it.
+    private var openKey: String? {
+        guard let page = pages.content.sharePage, case .approval(let id) = page.page else { return nil }
+        return "\(page.server)/\(id)"
+    }
+
+    // MARK: The review
+
+    /// The review's first row, the Needs you review's own: the named way back or the title, the
+    /// mode, the link and close. It decides nothing.
+    private func bar(_ row: NetworkApprovalRow?, key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        NeedsYouReviewBar(shown: shown, mode: pages.selection.approvalReview.mode(for: key),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width),
+                          // A link is offered only for an approval the lists hold.
+                          link: row.flatMap { NetworkApprovalLink(server: $0.server, approval: $0.approval.id)?.url?.absoluteString },
+                          origin: NetworkPlace.title(NetworkPlace.approvals), identifier: "network-approval-review") { action in
+            switch action {
+            case .close: close(key)
+            case .setMode(let mode):
+                var next = pages.selection
+                next.approvalReview.setMode(mode, for: key)
+                pages.actions.select(next)
+            case .copy:
+                if let row { NetworkApprovalLink.copy(approval: row.approval.id, on: row.server) }
+            case .answer, .choose, .openSource:
+                // The bar sends none of these: the answers are the inspector's own buttons.
+                break
+            }
+        }
+    }
+
+    /// Close, the named Back and Escape: the review closes and the keyboard goes back to the
+    /// approval's own row when the table still lists it.
+    private func close(_ key: String) {
+        var next = pages.selection
+        next.approvalReview.close(key)
+        pages.actions.select(next)
+        pages.actions.close()
+    }
+
+    /// The approval as a full view: the bar, then the same inspector at a reading measure.
+    private func fullReview(_ row: NetworkApprovalRow?, key: String, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar(row, key: key, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                inspector(row)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review of \(row?.approval.question ?? "a linked approval")")
+        .accessibilityIdentifier("network-approval-review")
     }
 
     /// The width key of the Approvals aside: the approval, the access request and the grant sheet
@@ -384,14 +670,19 @@ struct NetworkApprovalsPage: View {
     }
 
     /// The grant sheet wins: Share on an access request turns the aside into it, and Cancel returns
-    /// to the same request because its selection is kept.
-    @ViewBuilder private func aside(opened: NetworkApprovalRow?, request: NetworkAccessRow?) -> some View {
+    /// to the same request because its selection is kept. An approval is its review: the bar, then
+    /// its inspector.
+    @ViewBuilder private func aside(opened: NetworkApprovalRow?, request: NetworkAccessRow?, width: CGFloat) -> some View {
         if let server = pages.selection.grant {
             NetworkGrantInspector(server: server, pages: pages)
         } else if let request {
             accessInspector(request)
-        } else {
-            inspector(opened)
+        } else if let key = openKey {
+            VStack(alignment: .leading, spacing: Space.s) {
+                bar(opened, key: key, shown: .aside, width: width).themePanel()
+                inspector(opened)
+            }
+            .id(key)
         }
     }
 
@@ -472,11 +763,18 @@ struct NetworkApprovalsPage: View {
         if let row {
             let approval = row.approval
             let server = state.server(row.server)
+            // Its time is up while it is still listed: it reads Expired and takes no answer.
+            let expired = row.answer == nil && !row.isRunning && row.expiresIn.map { $0 <= 0 } == true
             // An answer is never refused for being second: it waits its turn (NetworkAnswerQueue).
-            let settled = row.isRunning || row.answer != nil || row.result?.isDone == true
+            let settled = row.isRunning || row.answer != nil || row.result?.isDone == true || expired
+            let standing: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? =
+                row.isRunning ? (lamp: .waiting, text: "Answering", tone: .neutral)
+                : expired ? (lamp: .off, text: "Expired", tone: .attention) : nil
+            // The review's bar closes it, so the inspector has no close of its own.
             NetworkInspector(title: approval.question, serverID: row.server, serverName: row.serverName,
-                             state: row.isRunning ? (.waiting, "Answering", .neutral) : nil,
-                             note: row.result?.rowText ?? row.answer.map(approval.outcomeTitle), close: actions.close) {
+                             state: standing,
+                             note: row.result?.rowText ?? row.answer.map(approval.outcomeTitle)
+                                ?? (expired ? "This request expired. It can’t be answered." : nil)) {
                 MultiplayerApprovalPage(approval: approval, serverName: row.serverName,
                                         color: ThemeRole.swatch(for: row.server), resourceName: row.resourceName,
                                         kind: server?.resources.first { $0.id == approval.resource }?.kind ?? "",
@@ -504,24 +802,52 @@ struct NetworkApprovalsPage: View {
                     .accessibilityIdentifier("network-approval-approve")
             }
             .id(row.id)
-        } else {
-            // Answered elsewhere or expired while open: say so until the person closes it.
-            NetworkInspector(title: "Request", close: actions.close) {
-                ShellNote(text: "This request was answered or expired.", lamp: .off)
+        } else if let page = state.sharePage, case .approval(let id) = page.page {
+            // Nothing lists the open approval. One a link named is looked for, then said to be not
+            // found, with the link's own IDs and no action. One opened from a list was answered
+            // elsewhere or expired while open: that is said until the person closes it.
+            let saved = state.server(page.server)
+            let unlisted = NetworkUnlistedApproval.make(approval: id, server: page.server, linked: state.linkedApproval,
+                                                        serverName: saved?.name, hasRead: state.hasLoaded || state.isUnavailable)
+            let lamp: ThemeLamp.Kind = unlisted.phase == .looking ? .waiting : .off
+            let label: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = unlisted.stateText.map { (lamp: lamp, text: $0, tone: Tone.neutral) }
+            NetworkInspector(title: unlisted.title, serverID: unlisted.facts.isEmpty ? nil : saved?.id,
+                             serverName: unlisted.facts.isEmpty ? nil : saved?.name,
+                             state: label) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellNote(text: unlisted.text, lamp: lamp)
+                    if !unlisted.facts.isEmpty {
+                        ThemeBand {
+                            VStack(alignment: .leading, spacing: Space.s) {
+                                ForEach(Array(unlisted.facts.enumerated()), id: \.offset) { _, fact in
+                                    ThemeSummaryLine(label: fact.label, value: fact.value, monospaced: true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            .accessibilityIdentifier(unlisted.phase == .gone ? "network-approval-gone" : "network-approval-unlisted")
+            .id("\(page.server)/\(id)#\(unlisted.phase)")
         }
     }
 }
 
 // MARK: - Shared
 
+extension WindowFocus {
+    var sharedRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "shared-resource-row") }
+}
+
 struct NetworkSharedTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkSharedRow]
     let selected: String?
     let now: Date
-    let isBusy: Bool
-    /// Opens the resource in the page's aside, where it is shared and its grants revoked.
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// Opens the resource's review, where it is shared and its grants revoked.
     let select: (NetworkSharedRow) -> Void
 
     private static let name = ShellColumn(title: "resource")
@@ -533,7 +859,7 @@ struct NetworkSharedTable: View {
         ShellTable(columns: [Self.name, Self.people, Self.grants, Self.lapses], items: rows,
                    empty: "You share nothing yet. Share a worker or a repository from its menu on the wall.") { row in
             ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows its grants and Share",
-                          select: { select(row) }) {
+                          select: { select(row) }, focus: (scope: focus, voiceOver: spokenRow, key: row.id)) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: row.resource.kind),
                                     tone: row.grants.isEmpty ? .neutral : .working, size: 20)
@@ -556,6 +882,7 @@ struct NetworkSharedTable: View {
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-shared-\(row.id)")
+            .modifier(NeedsYouRowReveal(id: returnTo.flatMap { $0.id == row.id ? "network-shared-return-\(row.id)-\($0.token)" : nil }))
         }
     }
 
@@ -583,13 +910,14 @@ struct NetworkSharedTable: View {
 struct NetworkSharedInspector: View {
     let row: NetworkSharedRow
     let pages: NetworkPages
+    var linkedGrant: MultiplayerGrant? = nil
 
     var body: some View {
         let state = pages.content, actions = pages.actions
+        let grants = linkedGrant.map { [$0] } ?? row.grants
         NetworkInspector(title: row.resource.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil,
-                         close: close) {
-            if !row.holders.isEmpty {
+                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil) {
+            if linkedGrant == nil, !row.holders.isEmpty {
                 ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         MultiplayerBandHeading(title: "Control", count: "\(row.holders.count)")
@@ -603,11 +931,11 @@ struct NetworkSharedInspector: View {
             }
             ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Grants", count: row.grants.isEmpty ? nil : "\(row.grants.count)")
-                    if row.grants.isEmpty {
+                    MultiplayerBandHeading(title: "Grants", count: grants.isEmpty ? nil : "\(grants.count)")
+                    if grants.isEmpty {
                         Text("No one can use this yet.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
-                    ForEach(row.grants) { grant in
+                    ForEach(grants) { grant in
                         let key = "\(row.server)/\(grant.id)"
                         let result = state.results[NetworkActionResult.key(.grant, grant.id, on: row.server)]
                         let isRunning = state.running.contains(NetworkActionResult.key(.grant, grant.id, on: row.server))
@@ -623,6 +951,11 @@ struct NetworkSharedInspector: View {
                                     .accessibilityLabel("Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle.multiplayerDisplay)")
                             }
                         }
+                        .contextMenu {
+                            if let link = NetworkGrantLink(server: row.server, grant: grant.id) {
+                                Button("Copy Link to Grant") { link.copy() }
+                            }
+                        }
                         if pages.selection.revoking == key, let revoke = actions.revoke {
                             MultiplayerInlineConfirm(
                                 message: "Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle.multiplayerDisplay)? \(grant.handle.multiplayerDisplay) can no longer use \(row.resource.name.multiplayerDisplay) this way. Requests already running finish. You can share it again later.",
@@ -633,34 +966,29 @@ struct NetworkSharedInspector: View {
                                     revoke(grant, row.server)
                                 })
                             .shellRevealed("revoke-\(key)")
+                            .accessibilityIdentifier("network-shared-revoke-confirmation")
                         }
                     }
                 }
             }
         } footer: {
-            Button("Audit") {
-                actions.go(NetworkPlace.audit)
-                actions.openAudit(row.resource.id, row.server)
+            if linkedGrant == nil {
+                Button("Audit") {
+                    actions.go(NetworkPlace.audit)
+                    actions.openAudit(row.resource.id, row.server)
+                }
+                .buttonStyle(MultiplayerTrayButtonStyle())
+                .help("See every use of this resource")
+                Button("Share…") { actions.share(row.server, nil, row.resource.id) }
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .disabled(state.isBusy)
             }
-            .buttonStyle(MultiplayerTrayButtonStyle())
-            .help("See every use of this resource")
-            Button("Share…") { actions.share(row.server, nil, row.resource.id) }
-                .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                .disabled(state.isBusy)
         }
     }
 
     private func select(revoking key: String?) {
         var next = pages.selection
         next.revoking = key
-        pages.actions.select(next)
-    }
-
-    /// Closes the aside, and with it any revoke that waits for its second press.
-    private func close() {
-        var next = pages.selection
-        next.shared = nil
-        next.revoking = nil
         pages.actions.select(next)
     }
 
@@ -675,35 +1003,156 @@ struct NetworkSharedInspector: View {
 
 /// Network, Shared.
 struct NetworkSharedPage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
     let pages: NetworkPages
 
+    /// The width key of the Shared aside: a resource and the grant sheet it opens share it.
+    static let asideKey = "network.shared.resource"
+
     var body: some View {
-        let state = pages.content, actions = pages.actions
-        let rows = state.sharedRows
-        let selected = rows.first { $0.id == pages.selection.shared }
-        NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
+        if let focus = pages.focus {
+            page(focus.sharedRows)
+        } else {
+            WindowFocusHolder { page($0.sharedRows) }
+        }
+    }
+
+    private func page(_ focus: WindowFocusScope) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    static func listed(_ selection: NetworkPagesSelection, in content: NetworkPagesContent) -> NetworkSharedRow? {
+        guard !content.isUnavailable, let row = content.sharedRows.first(where: { $0.id == selection.shared }) else { return nil }
+        if let viewer = selection.sharedViewer, content.server(row.server)?.sharedViewer != viewer { return nil }
+        if let linked = selection.linkedGrant {
+            guard selection.sharedViewer != nil, linked.link.server == row.server,
+                  row.grants.contains(where: { $0.id == linked.link.grant }) else { return nil }
+        }
+        return row
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
+        let selection = pages.selection
+        let rows = pages.content.sharedRows
+        let row = Self.listed(selection, in: pages.content)
+        let grantServer = selection.grant
+        let key = selection.linkedGrant?.link.reviewID ?? row?.id
+        let shown = grantServer == nil ? key.map { NeedsYouReviewLayout.shown(selection.sharedReview.mode(for: $0), width: width) } : nil
+        let returnTo = selection.sharedReview.returnTo
+        return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
             VStack(alignment: .leading, spacing: Space.s) {
                 ShellBandHeading(title: "You share", count: "\(rows.count)")
-                NetworkSharedTable(rows: rows, selected: selected?.id, now: state.now, isBusy: state.isBusy,
-                                   select: { row in
-                                       var next = pages.selection
-                                       next.shared = row.id
-                                       actions.select(next)
-                                   })
+                NetworkSharedTable(rows: rows, selected: row?.id, now: pages.content.now,
+                                   focus: focus, spokenRow: $spokenRow, returnTo: returnTo, select: open)
+                    .modifier(NetworkApprovalRowReturn(returnTo: returnTo, listed: rows.map(\.id),
+                                                       isCovered: grantServer != nil || shown != nil, rows: focus,
+                                                       voiceOver: $spokenRow))
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.grant != nil || selected != nil,
-                       label: pages.selection.grant != nil ? "Share" : selected?.resource.name.multiplayerDisplay ?? "Resource") {
-                // Share… in the resource's footer turns the aside into the grant sheet; Cancel returns to it.
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else if let selected {
-                    NetworkSharedInspector(row: selected, pages: pages)
+            .pageAside(widthKey: Self.asideKey, isPresented: grantServer != nil || shown == .aside,
+                       label: grantServer != nil ? "Share" : row?.resource.name.multiplayerDisplay ?? "Resource") {
+                // Share… turns the same aside into the grant sheet. Closing it resumes the review's mode.
+                if let grantServer {
+                    NetworkGrantInspector(server: grantServer, pages: pages)
+                } else if let key, shown == .aside {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        bar(row, key: key, shown: .aside, width: width).themePanel()
+                        detail(row)
+                    }
+                    .id(key)
                 }
+            }
+        }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay {
+            if let key, shown == .full {
+                fullReview(row, key: key, width: width).id(key).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    private func bar(_ row: NetworkSharedRow?, key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let link = row == nil ? nil : pages.selection.linkedGrant?.link
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.sharedReview.mode(for: key),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
+                          origin: NetworkPlace.title(NetworkPlace.shared), identifier: "network-shared-review",
+                          subject: pages.selection.linkedGrant == nil ? "resource" : "grant") { action in
+            var next = pages.selection
+            switch action {
+            case .close:
+                next.sharedReview.close(row?.id ?? next.shared ?? key)
+                next.shared = nil
+                next.sharedViewer = nil
+                next.linkedGrant = nil
+                next.revoking = nil
+            case .setMode(let mode):
+                next.sharedReview.setMode(mode, for: key)
+            case .copy:
+                link?.copy()
+                return
+            case .answer, .choose, .openSource:
+                return
+            }
+            pages.actions.select(next)
+        }
+    }
+
+    @ViewBuilder private func detail(_ row: NetworkSharedRow?) -> some View {
+        let linked = pages.selection.linkedGrant
+        if let row {
+            let grant = linked.flatMap { exact in row.grants.first { $0.id == exact.link.grant } }
+            NetworkSharedInspector(row: row, pages: pages, linkedGrant: grant)
+        } else if let linked {
+            VStack(alignment: .leading, spacing: Space.s) {
+                NetworkInspectorNote(text: linked.isSettled
+                    ? "No grant with this ID is listed for you on the server this link names."
+                    : "Looking for this grant…")
+                NeedsYouFactList(facts: [
+                    NeedsYouFact(label: "Grant", value: linked.link.grant, isData: true),
+                    NeedsYouFact(label: "Server", value: linked.link.server, isData: true)
+                ])
             }
         }
     }
 
-    /// The width key of the Shared aside: a resource and the grant sheet it opens share it.
-    static let asideKey = "network.shared.resource"
+    private func fullReview(_ row: NetworkSharedRow?, key: String, width: CGFloat) -> some View {
+        let state = pages.content
+        return VStack(alignment: .leading, spacing: 0) {
+            bar(row, key: key, shown: .full, width: width)
+            ThemeRule()
+            if let working = state.working {
+                ShellAlertBand(kind: .progress, text: working)
+            } else if let failure = state.failure {
+                ShellAlertBand(kind: .failure, text: failure, dismiss: pages.actions.dismissFailure)
+            } else if let notice = state.notice {
+                ShellAlertBand(kind: .success, text: notice, dismiss: pages.actions.dismissNotice)
+            }
+            WorkspacePage {
+                EmptyView()
+            } content: {
+                detail(row)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.map { "Details of \($0.resource.name.multiplayerDisplay)" } ?? "Linked grant")
+        .accessibilityIdentifier("network-shared-review")
+    }
+
+    private func open(_ row: NetworkSharedRow) {
+        var next = pages.selection
+        let viewer = pages.content.server(row.server)?.sharedViewer
+        guard next.shared != row.id || next.sharedViewer != viewer || next.grant != nil || next.linkedGrant != nil else { return }
+        next.shared = row.id
+        next.sharedViewer = viewer
+        next.grant = nil
+        next.linkedGrant = nil
+        next.revoking = nil
+        pages.actions.select(next)
+    }
 }
