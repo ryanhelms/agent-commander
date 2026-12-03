@@ -23,6 +23,7 @@ var (
 	ErrCatalogExists     = errors.New("repository attachment catalog already exists")
 	ErrCatalogCorrupt    = errors.New("repository attachment catalog is invalid")
 	ErrInvalidAttachment = errors.New("repository attachment is invalid")
+	ErrInvalidProjectID  = errors.New("repository project ID is invalid")
 	catalogID            = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	catalogProviderID    = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 )
@@ -101,6 +102,26 @@ func (c *Catalog) List() ([]Attachment, uint64, error) {
 		return nil, 0, err
 	}
 	return document.Attachments, document.Revision, nil
+}
+
+// ListProject selects attachments for exactly one project from the current
+// catalog revision. The service must authorize the resolved project before
+// calling; this filter does not authenticate, authorize or redact paths.
+func (c *Catalog) ListProject(projectID string) ([]Attachment, uint64, error) {
+	if !catalogID.MatchString(projectID) {
+		return nil, 0, ErrInvalidProjectID
+	}
+	document, err := c.read()
+	if err != nil {
+		return nil, 0, err
+	}
+	attachments := make([]Attachment, 0)
+	for _, attachment := range document.Attachments {
+		if attachment.ProjectID == projectID {
+			attachments = append(attachments, attachment)
+		}
+	}
+	return attachments, document.Revision, nil
 }
 
 // Attach records a service-verified attachment after authorization. IDs must
