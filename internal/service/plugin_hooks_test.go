@@ -256,6 +256,54 @@ func TestVetoHookFailureFailsClosed(t *testing.T) {
 	decodeBlocked(t, f.call("POST", "/v1/runs", "", run, http.StatusForbidden, ""))
 }
 
+func TestVetoHookAllowOnceMatchesTheOriginalToolCall(t *testing.T) {
+	const hook = "fixture.guard.tools.crash"
+	tool := echoTool()
+	f := hookFixture(t, []toolregistry.Tool{tool}, guardManifest("fixture.guard", veto(hook, "tool.call")))
+	grantEcho(t, f.dir, f.dir)
+	original, other := f.run(), f.run()
+
+	blockedCall := func(worker LaunchSpec, args string) string {
+		t.Helper()
+		refusal := f.callTool(worker, tool.Descriptor.ID, args).Refused
+		if refusal.By != "hook" || refusal.Hook != hook || refusal.Failure != plugins.HookUnavailable || refusal.Block == "" {
+			t.Fatalf("expected a hook failure for %s in run %s, got %+v", args, worker.RunID, refusal)
+		}
+		return refusal.Block
+	}
+	const args = `{"text":"original"}`
+	blockID := blockedCall(original, args)
+	var list HookBlockList
+	if err := json.Unmarshal(f.call(http.MethodGet, "/v1/hooks/blocks", "", nil, http.StatusOK, ""), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Blocks) != 1 {
+		t.Fatalf("expected one block, got %+v", list.Blocks)
+	}
+	block := list.Blocks[0]
+	if block.ID != blockID || block.RunID != original.RunID || block.WorkerID != original.ID || block.Tool != tool.Descriptor.ID {
+		t.Fatalf("block does not identify the original tool call: %+v", block)
+	}
+	f.call(http.MethodPost, "/v1/hooks/blocks/"+blockID+"/allow-once", "", nil, http.StatusOK, "")
+
+	blockedCall(original, `{"text":"different"}`)
+	blockedCall(other, args)
+
+	expectEcho := func(worker LaunchSpec) {
+		t.Helper()
+		body := f.call(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", worker.Token,
+			toolregistry.Invocation{ID: tool.Descriptor.ID, Version: 1, Arguments: json.RawMessage(args)}, http.StatusOK, "")
+		if string(body) != `{"ok":true}` {
+			t.Fatalf("expected the tool result for %s, got %s", worker.RunID, body)
+		}
+	}
+	expectEcho(original)
+	blockedCall(original, args)
+
+	f.call(http.MethodPost, "/v1/hooks/"+hook+"/disable", "", nil, http.StatusOK, "")
+	expectEcho(f.run())
+}
+
 // An observe hook hears how each operation ended, after the caller has its
 // answer.
 func TestObserveHookHearsTheOutcome(t *testing.T) {
