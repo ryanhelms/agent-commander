@@ -62,7 +62,7 @@ func TestOperationBindingsRejectIncompatibleRegistrations(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bindings, problems := (&operationRoutes{routes: tc.routes}).verified(snapshot)
-			if len(bindings) != 0 || len(problems) == 0 {
+			if len(bindings) != 0 || len(problems[agentsPluginID]) == 0 {
 				t.Fatalf("incompatible registration advertised: %+v; problems %v", bindings, problems)
 			}
 		})

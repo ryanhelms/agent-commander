@@ -37,7 +37,7 @@ func newDeviceCoordinator(socket, token, run, actor string) *deviceCoordinator {
 	}
 }
 
-func (c *deviceCoordinator) post(ctx context.Context, verb string, body json.RawMessage) (json.RawMessage, error) {
+func (c *deviceCoordinator) PostDevice(ctx context.Context, verb string, body json.RawMessage) (json.RawMessage, error) {
 	if verb != "online" && verb != "thread" && verb != "board" {
 		return nil, errors.New("unknown coordinator network operation")
 	}
@@ -74,10 +74,15 @@ func (c *deviceCoordinator) post(ctx context.Context, verb string, body json.Raw
 	return data, nil
 }
 
+// post preserves the existing feature-local transport for other Network tools.
+func (c *deviceCoordinator) post(ctx context.Context, verb string, body json.RawMessage) (json.RawMessage, error) {
+	return c.PostDevice(ctx, verb, body)
+}
+
 // NetworkOnline uses the same bounded device transport as the managed MCP
 // online tool. The device independently attests the coordinator on each call.
 func NetworkOnline(ctx context.Context, socket, token, run, actor string) (json.RawMessage, error) {
 	client := newDeviceCoordinator(socket, token, run, actor)
 	defer client.client.CloseIdleConnections()
-	return client.post(ctx, "online", json.RawMessage(`{}`))
+	return client.PostDevice(ctx, "online", json.RawMessage(`{}`))
 }

@@ -67,6 +67,7 @@ internal/plugins/pluginfixture/*.go         exempt      # test fixture
 internal/plugins/releasefixture/*.go        exempt      # test fixture
 internal/plugins/system_extensions.go       root        # compiled-in manifest validation and consent policies
 internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
+internal/operationtransport/*.go            operations  # compiled client transport bindings
 internal/plugins/operations.go              operations  # the operations.entries reader
 internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
 internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
@@ -119,6 +120,7 @@ internal/service/needs_you_points.go        needs-you   # display contracts for 
 internal/service/needs_you_tool_approval.go needs-you  # write tool approvals in Needs you (item 6.4)
 internal/service/questions.go               needs-you   # question endpoints: ask, read, withdraw, reply
 internal/service/network_coordinator.go     network
+internal/service/network_points.go          network     # Network operation contribution
 internal/service/network_plugin.go          network     # the Network plugin's route
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
@@ -166,6 +168,7 @@ cmd/agentctl/agents_commands.go             agents      # run, project, worker a
 cmd/agentctl/agents_result*.go              agents      # managed result command and tests
 cmd/agentctl/agents_commit*.go              agents      # managed coding commit command and tests
 cmd/agentctl/network_inbox*.go              network     # coordinator inbox command and tests
+cmd/agentctl/network_thread*.go             network     # coordinator thread command and tests
 cmd/agentctl/agents_frontend_tools*.go      agents      # managed follow-up tool discovery
 cmd/agentctl/agents_frontend_call*.go       agents      # managed frontend invocation
 internal/frontendtools/*.go                 agents      # frontend call lifecycle

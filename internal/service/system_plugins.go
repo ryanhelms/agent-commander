@@ -124,7 +124,7 @@ func (s *service) resumeSystemPlugins() {
 func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry, operations *operationRoutes) {
 	s.registerHarnessRoutes(mux, stateDir, launcher, registry)
 	s.registerAgentRoutes(mux, operations)
-	s.registerNetworkRoutes(mux)
+	s.registerNetworkRoutes(mux, operations)
 	s.registerTeamRoutes(mux)
 	s.registerHostRoutes(mux)
 	s.registerNeedsYouRoutes(mux)
@@ -141,6 +141,7 @@ func registerSystemPluginPoints(registry *contributions.Registry) error {
 		registerOperationPoints,
 		registerHarnessesPlugin,
 		registerAgentsPoints,
+		registerNetworkPoints,
 		registerNeedsYouPoints,
 		registerTeamsPoints,
 		registerLinearPlugin,
