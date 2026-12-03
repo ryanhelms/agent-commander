@@ -32,6 +32,8 @@ A read-only descriptor probe on one Mac found that the no-firmlink path attribut
 
 Darwin private-store validation also rejects local volumes reporting `MNT_IGNORE_OWNERSHIP`, because observed UID and mode cannot establish protection when ownership enforcement is disabled. This applies to held ancestors and legacy reads as well as a broker anchor; affected volumes become unavailable. The check does not establish who controls a mount or whether it aliases a checkout. [Filesystem check](../multiplayer/hostkit/privatestore/filesystem_darwin.go)
 
+An ancestor marker scan cannot by itself prove exclusion from every unknown worktree: Git permits an independently specified [`--work-tree` or `GIT_WORK_TREE`](https://git-scm.com/docs/git), including an ancestor of a protected directory without a nearby `.git` marker. A root-only enclave can prevent a non-root Git process from reading its contents under a trusted-root and mount model, but that is a different guarantee from literal exclusion from all possible worktree configurations. The required placement boundary remains unavailable until its scope and enforcement are established; no security-state creation follows from the access restriction alone.
+
 ## Client and provider dependencies
 
 Protected operation requires an authenticated, enrolled client and session identity, with explicit reconnect, expiry, revocation and recovery behavior. The existing owner socket is owner-equivalent and does not identify an initiating client or session. The #483 software-client discovery increment does not establish human/session identity or execution authority. Neither can be presented to the broker as proof of an authenticated initiating session.
