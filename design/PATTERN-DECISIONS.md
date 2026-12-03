@@ -166,6 +166,15 @@ and third-party adapters remain separate work. [Adapter](../internal/agentsopera
 
 ## Host, provider, and worker boundaries
 
+Protected delegation uses a distinct versioned route so clients can refuse
+unsupported services without sending the request to the legacy launch route.
+Compatibility with actual old binaries still needs verification. The current
+route validates its caller and request, then reports protected execution as
+unavailable before looking up a receipt or creating a worker. Its refusal does
+not establish current policy authority or isolation. Protected run creation,
+client bindings, durable mode and downgrade fencing remain separate work;
+legacy delegation and its receipt format are unchanged.
+
 The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.
 
 The independently released `agent-acp` SDK generates a GoF Facade for each supported language from its versioned session schema. Each facade delegates runtime calls to an adapter. This supplies one vocabulary for conversation operations. Provider Adapters translate its messages, request IDs and events into the protocol supported by each harness. Share the ACP transport implementation across adapters. Define the public contract in portable session terms so transport negotiation and provider-specific history readers can change independently of callers. Commander maps worker IDs to session handles and applies its ownership policy before invoking the facade.
