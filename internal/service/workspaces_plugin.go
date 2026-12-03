@@ -38,13 +38,19 @@ type workspaceDocument struct {
 	ProjectRoots   map[string]map[string]string `json:"project_roots,omitempty"`
 }
 
+// workspaceSection declares the one schema used by startup and read-only
+// validation of a workspace section document.
+func workspaceSection() pluginstate.Section {
+	return pluginstate.Section{StateSection: pluginapi.StateSection{
+		ID: workspaceSectionID, Version: 1, Scope: pluginapi.StateSectionScopeDevice,
+		Schema: json.RawMessage(`{"type":"object","required":["personal_workspace"],"properties":{"personal_workspace":{"type":"object","required":["id","name"],"properties":{"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}},"additionalProperties":false},"workspace_roots":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}},"project_roots":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}}},"additionalProperties":false}`),
+	}}
+}
+
 // startWorkspaces imports the prototype fields once. The versioned section is
 // authoritative after its first successful write, including across downgrades.
 func (s *service) startWorkspaces() error {
-	section, err := s.registerStateSection("commander.workspaces", pluginstate.Section{StateSection: pluginapi.StateSection{
-		ID: workspaceSectionID, Version: 1, Scope: pluginapi.StateSectionScopeDevice,
-		Schema: json.RawMessage(`{"type":"object","required":["personal_workspace"],"properties":{"personal_workspace":{"type":"object","required":["id","name"],"properties":{"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}},"additionalProperties":false},"workspace_roots":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}},"project_roots":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}}},"additionalProperties":false}`),
-	}})
+	section, err := s.registerStateSection("commander.workspaces", workspaceSection())
 	if err != nil {
 		return err
 	}
