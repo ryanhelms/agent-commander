@@ -22,6 +22,7 @@ import (
 	"os"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,16 +33,17 @@ const StdioWorkerGatewayCertificate = "AGENT_COMMANDER_STDIO_GATEWAY_CERT"
 // StdioWorkerGateway exposes one worker's existing authenticated forward over
 // a caller-owned full-duplex stream. It does not establish process isolation.
 type StdioWorkerGateway struct {
-	certificate  tls.Certificate
-	publicCert   string
-	forward      string
-	closeForward func()
-	mu           sync.Mutex
-	used         bool
-	closed       bool
-	stream       io.ReadWriteCloser
-	workerToken  string
-	admission    WorkerGatewayAdmission
+	certificate     tls.Certificate
+	publicCert      string
+	forward         string
+	closeForward    func()
+	mu              sync.Mutex
+	used            bool
+	closed          bool
+	stream          io.ReadWriteCloser
+	workerToken     string
+	admission       WorkerGatewayAdmission
+	requestSequence atomic.Uint64
 }
 
 // WorkerGatewayStage identifies when a trusted host checks current authority.
@@ -61,11 +63,40 @@ var errWorkerGatewayDenied = errors.New("worker gateway authorization denied")
 // bind the independently authenticated principal and worker in the admission
 // implementation. Authorization headers and request bodies are omitted;
 // the untrusted URI may contain sensitive query data and must not be logged.
+// RequestID is assigned locally per gateway and correlates stages only; it is
+// not identity, authority, a durable receipt or evidence of completion. IDs
+// can repeat across gateways or restarts. No completion event is provided;
+// admission implementations must not rely on one to release retained state.
+// All HTTP request headers are untrusted input, including any guest-supplied
+// header that resembles a correlation ID.
 type WorkerGatewayRequest struct {
+	RequestID  uint64
 	Method     string
 	RequestURI string
 	Stage      WorkerGatewayStage
 	StatusCode int
+}
+
+type workerGatewayRequestIDKey struct{}
+
+func (g *StdioWorkerGateway) bindRequestID(r *http.Request) (*http.Request, error) {
+	for {
+		last := g.requestSequence.Load()
+		if last == ^uint64(0) {
+			return nil, errors.New("worker gateway request correlation exhausted")
+		}
+		if g.requestSequence.CompareAndSwap(last, last+1) {
+			return r.WithContext(context.WithValue(r.Context(), workerGatewayRequestIDKey{}, last+1)), nil
+		}
+	}
+}
+
+func workerGatewayObservation(r *http.Request, stage WorkerGatewayStage, status int) (WorkerGatewayRequest, error) {
+	id, ok := r.Context().Value(workerGatewayRequestIDKey{}).(uint64)
+	if !ok || id == 0 {
+		return WorkerGatewayRequest{}, errWorkerGatewayDenied
+	}
+	return WorkerGatewayRequest{RequestID: id, Method: r.Method, RequestURI: r.URL.RequestURI(), Stage: stage, StatusCode: status}, nil
 }
 
 // WorkerGatewayAdmission checks current service authority. Implementations
@@ -154,9 +185,7 @@ func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteClose
 		transport.DisableKeepAlives = true
 	}
 	defer transport.CloseIdleConnections()
-	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(&url.URL{Scheme: "http", Host: "worker-forward"})
-	}}
+	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: g.rewriteRequest}
 	if g.admission != nil {
 		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
 			if errors.Is(err, errWorkerGatewayDenied) {
@@ -165,25 +194,58 @@ func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteClose
 			}
 			http.Error(w, "worker gateway unavailable", http.StatusBadGateway)
 		}
-		proxy.ModifyResponse = func(response *http.Response) error {
-			request := response.Request
-			observation := WorkerGatewayRequest{Method: request.Method, RequestURI: request.URL.RequestURI(), Stage: WorkerGatewayHeadersStage, StatusCode: response.StatusCode}
-			if response.StatusCode >= 300 && response.StatusCode < 400 {
-				return errors.New("worker gateway does not forward redirects")
-			}
-			if response.ContentLength > workerGatewayResponseLimit {
-				return errors.New("worker gateway response exceeds size limit")
-			}
-			if err := g.authorize(request.Context(), observation); err != nil {
-				return err
-			}
-			observation.Stage = WorkerGatewayBodyStage
-			response.Body = &authorizedGatewayBody{ReadCloser: response.Body, context: request.Context(), admission: g, observation: observation, remaining: workerGatewayResponseLimit}
-			return nil
-		}
+		proxy.ModifyResponse = g.authorizeResponse
 	}
 	slots := make(chan struct{}, workerGatewayConcurrency)
-	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{g.certificate}, MinVersion: tls.VersionTLS12}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{g.certificate}, MinVersion: tls.VersionTLS12}, Handler: g.requestHandler(proxy, slots)}
+	stop := context.AfterFunc(ctx, func() { _ = server.Close(); _ = listener.Close(); _ = conn.Close() })
+	defer stop()
+	defer listener.Close()
+	defer conn.Close()
+	err := server.ServeTLS(listener, "", "")
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, io.EOF) || ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func (g *StdioWorkerGateway) rewriteRequest(r *httputil.ProxyRequest) {
+	r.SetURL(&url.URL{Scheme: "http", Host: "worker-forward"})
+	if g.admission != nil {
+		// The authorized handler validates the query before this rewrite. The
+		// proxy may otherwise re-encode even valid bytes under GODEBUG settings.
+		r.Out.URL.RawQuery = r.In.URL.RawQuery
+		r.Out.URL.ForceQuery = r.In.URL.ForceQuery
+	}
+}
+
+func (g *StdioWorkerGateway) authorizeResponse(response *http.Response) error {
+	if response.Request == nil {
+		return errWorkerGatewayDenied
+	}
+	request := response.Request
+	observation, err := workerGatewayObservation(request, WorkerGatewayHeadersStage, response.StatusCode)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		return errors.New("worker gateway does not forward redirects")
+	}
+	if response.ContentLength > workerGatewayResponseLimit {
+		return errors.New("worker gateway response exceeds size limit")
+	}
+	if err := g.authorize(request.Context(), observation); err != nil {
+		return err
+	}
+	observation.Stage = WorkerGatewayBodyStage
+	response.Body = &authorizedGatewayBody{ReadCloser: response.Body, context: request.Context(), admission: g, observation: observation, remaining: workerGatewayResponseLimit}
+	return nil
+}
+
+// requestHandler shares the real gateway's bounded request path with tests;
+// IDs are held only in host-side context and never inserted into HTTP headers.
+func (g *StdioWorkerGateway) requestHandler(proxy http.Handler, slots chan struct{}) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 {
 			http.Error(w, "HTTP/2 required", http.StatusHTTPVersionNotSupported)
 			return
@@ -192,6 +254,12 @@ func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteClose
 			values := r.Header.Values("Authorization")
 			if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte("Bearer "+g.workerToken)) != 1 {
 				http.Error(w, "worker credential required", http.StatusUnauthorized)
+				return
+			}
+			// ReverseProxy may clean an invalid query when rewriting. Reject it
+			// before admission so each stage observes the same valid URI bytes.
+			if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+				http.Error(w, "invalid worker request query", http.StatusBadRequest)
 				return
 			}
 			select {
@@ -222,22 +290,19 @@ func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteClose
 			_ = r.Body.Close()
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			r.ContentLength = int64(len(body))
-			if err := g.authorize(ctx, WorkerGatewayRequest{Method: r.Method, RequestURI: r.URL.RequestURI(), Stage: WorkerGatewayRequestStage}); err != nil {
+			r, err = g.bindRequestID(r)
+			if err != nil {
+				http.Error(w, "worker gateway unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			observation, err := workerGatewayObservation(r, WorkerGatewayRequestStage, 0)
+			if err != nil || g.authorize(r.Context(), observation) != nil {
 				http.Error(w, "worker request not authorized", http.StatusForbidden)
 				return
 			}
 		}
 		proxy.ServeHTTP(w, r)
-	})}
-	stop := context.AfterFunc(ctx, func() { _ = server.Close(); _ = listener.Close(); _ = conn.Close() })
-	defer stop()
-	defer listener.Close()
-	defer conn.Close()
-	err := server.ServeTLS(listener, "", "")
-	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, io.EOF) || ctx.Err() != nil {
-		return nil
-	}
-	return err
+	})
 }
 
 func (g *StdioWorkerGateway) authorize(ctx context.Context, observation WorkerGatewayRequest) error {
