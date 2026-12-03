@@ -1,10 +1,15 @@
 package service
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"agentcommander.network/hostkit/argumentdigest"
 )
 
 // Project represents one directory on the service's host. Runs retain their
@@ -21,7 +26,7 @@ func existingProjectDirectory(path string) (string, error) {
 		return "", bad("an absolute project path is required")
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
-	if err == nil {
+	if err == nil && utf8.ValidString(resolved) {
 		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
 			return resolved, nil
 		}
@@ -102,6 +107,25 @@ func (s *service) listProjects(req *http.Request, actor string) (outcome, error)
 }
 
 func (s *service) openProject(req *http.Request, actor string) (outcome, error) {
+	raw, _ := req.Context().Value(bodyKey{}).([]byte)
+	// Reject JSON that would change or collapse a path before the typed decoder
+	// or the filesystem preparation observes it.
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return outcome{}, bad("invalid project input")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return outcome{}, bad("invalid project input")
+	}
+	pathFields := 0
+	for key := range fields {
+		if strings.EqualFold(key, "path") {
+			pathFields++
+		}
+	}
+	if pathFields > 1 {
+		return outcome{}, bad("invalid project input")
+	}
 	var input struct {
 		Path string `json:"path"`
 	}
@@ -111,6 +135,9 @@ func (s *service) openProject(req *http.Request, actor string) (outcome, error) 
 	prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: input.Path, projectOnly: true})
 	if err != nil {
 		return outcome{}, err
+	}
+	if !utf8.ValidString(prepared.projectPath) {
+		return outcome{}, bad("resolved project path is not valid UTF-8")
 	}
 	p, created := s.ensureProject(prepared.projectPath, "")
 	if !created {

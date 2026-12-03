@@ -35,6 +35,9 @@ func projectOperation(args []string) (string, string, any, error) {
 		if err != nil {
 			return "", "", nil, err
 		}
+		if !utf8.ValidString(absolute) {
+			return "", "", nil, errors.New("project path is not valid UTF-8")
+		}
 		return "POST", "/v1/projects", map[string]string{"path": absolute}, nil
 	default:
 		return "", "", nil, errors.New("usage: agentctl project list [--workspace WORKSPACE_ID] | project open [--open] [DIRECTORY] | project run [--open] [--client ID] PROJECT_ID TASK | project root get PROJECT HOST | project root set PROJECT HOST ROOT")
