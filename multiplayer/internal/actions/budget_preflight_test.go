@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -342,6 +343,48 @@ func TestBudgetPreflightAcceptsWideAndDeepLegacyOpaqueResults(t *testing.T) {
 				}
 				if err := CheckBudget(cfg, req); err != nil {
 					t.Fatalf("valid opaque result rejected: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestBudgetPreflightAttributesTokenFieldsToCurrentGrant(t *testing.T) {
+	grant := Grant{Peer: "peer", Resource: "resource", Action: "agent.ask", ExpiresAt: time.Now().Add(time.Hour), BudgetTokens: 10}
+	req := Request{ID: "request", Peer: grant.Peer, Resource: grant.Resource, Action: grant.Action}
+	for _, tc := range []struct {
+		name, grantID, action, result string
+		unavailable                   bool
+	}{
+		{"other grant opaque string", "other-grant", "agent.watch", `{"tokens":"plugin metadata"}`, false},
+		{"other grant case distinct", "other-grant", "agent.watch", `{"tokens":"one","Tokens":"two"}`, false},
+		{"other grant large numeric usage", "other-grant", "agent.ask", `{"tokens":1000}`, false},
+		{"same grant follow-up opaque", grant.ReceiptKey(), "agent.status", `{"tokens":"plugin metadata"}`, false},
+		{"same grant other action is charged", grant.ReceiptKey(), "agent.watch", `{"tokens":"not a count"}`, true},
+		{"same grant legacy blank action is charged", grant.ReceiptKey(), "", `{"tokens":"not a count"}`, true},
+		{"same grant token aliases are ambiguous", grant.ReceiptKey(), "agent.ask", `{"tokens":1,"Tokens":2}`, true},
+	} {
+		for _, same := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/same=%t", tc.name, same), func(t *testing.T) {
+				cfg := Config{StateDir: t.TempDir(), Grants: []Grant{grant}}
+				dir := receiptDir(cfg)
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				name := "other.json"
+				if same {
+					name = receiptID(req.Peer, req.ID) + ".json"
+				}
+				entry := receipt{Digest: strings.Repeat("a", 64), Grant: tc.grantID, Action: tc.action, Status: "completed", Result: json.RawMessage(tc.result)}
+				if err := save(filepath.Join(dir, name), entry); err != nil {
+					t.Fatal(err)
+				}
+				err := CheckBudget(cfg, req)
+				if tc.unavailable && !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("relevant malformed usage was not unavailable: %v", err)
+				}
+				if !tc.unavailable && err != nil {
+					t.Fatalf("unrelated result blocked budget preflight: %v", err)
 				}
 			})
 		}

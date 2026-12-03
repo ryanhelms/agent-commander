@@ -385,10 +385,16 @@ func decodeBudgetReceipt(r io.Reader) (receipt, error) {
 			return receipt{}, ErrUnavailable
 		}
 	}
-	if len(value.Result) > 0 && bytes.HasPrefix(bytes.TrimSpace(value.Result), []byte("{")) {
+	return value, nil
+}
+
+// validateBudgetTokens checks only results that the existing usage calculation
+// charges to this grant. Other actions may use "tokens" for unrelated data.
+func validateBudgetTokens(result json.RawMessage) error {
+	if len(result) > 0 && bytes.HasPrefix(bytes.TrimSpace(result), []byte("{")) {
 		var fields map[string]json.RawMessage
-		if json.Unmarshal(value.Result, &fields) != nil {
-			return receipt{}, ErrUnavailable
+		if json.Unmarshal(result, &fields) != nil {
+			return ErrUnavailable
 		}
 		tokensSeen := false
 		for name, rawCount := range fields {
@@ -396,16 +402,16 @@ func decodeBudgetReceipt(r io.Reader) (receipt, error) {
 				continue
 			}
 			if tokensSeen {
-				return receipt{}, ErrUnavailable
+				return ErrUnavailable
 			}
 			tokensSeen = true
 			var count int
 			if bytes.Equal(bytes.TrimSpace(rawCount), []byte("null")) || json.Unmarshal(rawCount, &count) != nil || count < 0 {
-				return receipt{}, ErrUnavailable
+				return ErrUnavailable
 			}
 		}
 	}
-	return value, nil
+	return nil
 }
 
 func decodeReceipt(r io.Reader) (receipt, error) {
@@ -533,6 +539,11 @@ func checkLimitsWithPreflight(dir string, grant Grant, preflight bool) error {
 		if r.Grant == key && !IsFollowUp(r.Action) {
 			uses++
 			if grant.BudgetTokens > 0 {
+				if preflight {
+					if err := validateBudgetTokens(r.Result); err != nil {
+						return err
+					}
+				}
 				remaining -= ResultTokens(r.Result)
 				if remaining <= 0 {
 					return ErrBudgetExhausted
@@ -558,8 +569,14 @@ func CheckBudget(cfg Config, req Request) error {
 	if _, err := os.Stat(path); err == nil {
 		// Keep the replay exemption, but do not ask for approval when its
 		// persisted receipt cannot be read. Execute still checks its digest.
-		if _, err := loadBudgetReceipt(path); err != nil {
+		stored, err := loadBudgetReceipt(path)
+		if err != nil {
 			return ErrUnavailable
+		}
+		if stored.Grant == g.ReceiptKey() && !IsFollowUp(stored.Action) {
+			if err := validateBudgetTokens(stored.Result); err != nil {
+				return ErrUnavailable
+			}
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
