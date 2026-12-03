@@ -14,7 +14,7 @@ import (
 // allowed, or withheld here on purpose.
 func TestManagedPolicyCoversRegisteredTools(t *testing.T) {
 	supervision := []string{
-		"commander_delegate", "commander_reply", "commander_reconcile_reply", "commander_integrate",
+		"commander_delegate", "commander_delegate_protected", "commander_reply", "commander_reconcile_reply", "commander_integrate",
 		"commander_send", "commander_interrupt", "commander_stop_worker",
 	}
 	for _, test := range []struct {

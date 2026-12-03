@@ -104,6 +104,37 @@
       ]
     },
     {
+      "name": "delegate-protected",
+      "dispatcher": "call",
+      "in_usage": true,
+      "options": [
+        {
+          "field": "client",
+          "name": "client",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "host",
+          "name": "host",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "idempotency_key",
+          "name": "idempotency-key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "kind",
+          "name": "kind",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
       "name": "follow-up",
       "dispatcher": "call",
       "in_usage": true
@@ -1337,6 +1368,57 @@
       "output_schema": null
     },
     {
+      "name": "commander_delegate_protected",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "requested client",
+            "type": "string"
+          },
+          "host": {
+            "description": "requested host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "research, review, or coding",
+            "enum": [
+              "",
+              "research",
+              "review",
+              "coding"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "task": {
+            "description": "Must contain a non-whitespace character after Unicode whitespace trimming.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "task"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "d293c75b9c492f614748108e4980512d88fce645b5fc0f8e0d5861875dbbfb40",
+      "output_schema": null
+    },
+    {
       "name": "commander_frontend_tools",
       "roles": [
         "coordinator",
@@ -1919,6 +2001,10 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/delegate-protected",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/follow-up",
       "reason": "subcommands and options are opaque"
     },
@@ -2131,6 +2217,14 @@
       "reason": "output schema is not advertised"
     },
     {
+      "scope": "mcp/coordinator/commander_delegate_protected",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_delegate_protected/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
       "scope": "mcp/coordinator/commander_frontend_tools",
       "reason": "no verified operation adapter"
     },
@@ -2312,6 +2406,14 @@
     },
     {
       "scope": "mcp/worker/commander_delegate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_delegate_protected",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_delegate_protected/output-schema",
       "reason": "output schema is not advertised"
     },
     {

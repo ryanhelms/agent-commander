@@ -35,6 +35,26 @@ func TestDelegationGeneratorRejectsUnsupportedBindings(t *testing.T) {
 		{"different parent binding", func(v map[string]any) { v["mcp_parent"] = "argument" }},
 		{"different empty behavior", func(v map[string]any) { v["cli_empty"] = "include" }},
 		{"unexpected role", func(v map[string]any) { v["mcp_roles"] = []string{"owner"} }},
+		{"protected route cannot fall back", func(v map[string]any) { v["protected"].(map[string]any)["route_suffix"] = "/workers" }},
+		{"protected CLI stays distinct", func(v map[string]any) { v["protected"].(map[string]any)["cli_name"] = "delegate" }},
+		{"protected MCP stays distinct", func(v map[string]any) { v["protected"].(map[string]any)["mcp_name"] = "commander_delegate" }},
+		{"protected unknown field", func(v map[string]any) { v["protected"].(map[string]any)["unknown"] = true }},
+		{"protected descriptor wrong version", func(v map[string]any) { v["protected"].(map[string]any)["operation"].(map[string]any)["version"] = 1 }},
+		{"protected descriptor wrong id", func(v map[string]any) {
+			v["protected"].(map[string]any)["operation"].(map[string]any)["id"] = "commander.agents.other"
+		}},
+		{"protected descriptor unsafe retry", func(v map[string]any) {
+			v["protected"].(map[string]any)["operation"].(map[string]any)["retry"] = "idempotency_key"
+		}},
+		{"protected descriptor drops a field", func(v map[string]any) {
+			delete(v["protected"].(map[string]any)["operation"].(map[string]any)["input_schema"].(map[string]any)["properties"].(map[string]any), "host")
+		}},
+		{"protected descriptor accepts extra fields", func(v map[string]any) {
+			v["protected"].(map[string]any)["operation"].(map[string]any)["input_schema"].(map[string]any)["additionalProperties"] = true
+		}},
+		{"protected descriptor claims result id", func(v map[string]any) {
+			v["protected"].(map[string]any)["operation"].(map[string]any)["result_schema"] = map[string]any{"type": "object", "required": []any{"id"}}
+		}},
 		{"removed field", func(v map[string]any) { v["fields"] = v["fields"].([]any)[:5] }},
 		{"duplicate field", func(v map[string]any) { f := v["fields"].([]any); f[1] = f[0] }},
 		{"unmapped field", func(v map[string]any) { v["fields"].([]any)[2].(map[string]any)["cli"] = "ignored" }},
