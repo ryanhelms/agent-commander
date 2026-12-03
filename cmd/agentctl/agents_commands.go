@@ -44,9 +44,7 @@ var runCommand = command{
 	usage: `  agentctl run [--open] [--client ID] DIRECTORY TASK
                                          Start a managed coordinator
   agentctl run [--open] [--client ID] --cwd TASK
-                                         Start in the calling directory
-  agentctl run [--open] [--client ID] --project PROJECT_ID TASK
-                                         Start in a registered project`,
+                                         Start in the calling directory`,
 	call: func(args []string) (apiCall, error) {
 		args, destination := cockpitLaunchArgs(args)
 		client := "claude"
@@ -59,15 +57,6 @@ var runCommand = command{
 		}
 		if len(runArgs) < 2 {
 			return apiCall{}, errInvalidArgs
-		}
-		if runArgs[0] == "--project" {
-			if len(runArgs) < 3 || strings.TrimSpace(runArgs[1]) != runArgs[1] || strings.ContainsFunc(runArgs[1], unicode.IsControl) {
-				return apiCall{}, errInvalidArgs
-			}
-			if _, err := localapi.Segment(runArgs[1]); err != nil {
-				return apiCall{}, err
-			}
-			return withCockpit(apiCall{method: "POST", path: "/v1/runs", input: map[string]string{"project_id": runArgs[1], "task": strings.Join(runArgs[2:], " "), "client": client}}, destination), nil
 		}
 		directory := runArgs[0]
 		if directory == "--cwd" {
@@ -93,8 +82,13 @@ var projectCommand = command{
 	usage: `  agentctl project open [--open] [DIRECTORY]
                                          Register a project (defaults to the calling directory)
   agentctl project list [--workspace WORKSPACE_ID]
-                                         List registered projects`,
+                                         List registered projects
+  agentctl project run [--open] [--client ID] PROJECT_ID TASK
+                                         Start in a registered project`,
 	call: func(args []string) (apiCall, error) {
+		if len(args) >= 2 && args[1] == "run" {
+			return projectRunCall(args[2:])
+		}
 		args, destination := cockpitLaunchArgs(args)
 		method, path, input, err := projectOperation(args[1:])
 		if err != nil {

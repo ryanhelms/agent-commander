@@ -322,7 +322,10 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 	if selected != nil && prepared.projectPath != selected.Path {
 		return outcome{}, conflict("directory does not match the selected project")
 	}
-	project, _ := s.ensureProject(prepared.projectPath, in.Project)
+	project := selected
+	if project == nil {
+		project, _ = s.ensureProject(prepared.projectPath, in.Project)
+	}
 	title := displayTitle(in.Title)
 	if title == "" {
 		title = displayTitle(in.Task)

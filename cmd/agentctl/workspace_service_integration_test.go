@@ -80,7 +80,7 @@ func TestWorkspaceListWithLocalService(t *testing.T) {
 		t.Fatalf("project %+v and workspaces %+v do not match", project, workspaces.Workspaces)
 	}
 	var started service.Run
-	if err := json.Unmarshal(call("run", "--project", project.ID, "Inspect registered project"), &started); err != nil {
+	if err := json.Unmarshal(call("project", "run", project.ID, "Inspect registered project"), &started); err != nil {
 		t.Fatal(err)
 	}
 	canonicalProjectDir, err := filepath.EvalSymlinks(projectDir)
@@ -101,7 +101,7 @@ func TestWorkspaceListWithLocalService(t *testing.T) {
 		t.Fatalf("other project: %+v, %v", otherProject, err)
 	}
 	var otherRun service.Run
-	if err := json.Unmarshal(call("run", "--project", otherProject.ID, "Inspect another project"), &otherRun); err != nil || otherRun.ID == "" {
+	if err := json.Unmarshal(call("project", "run", otherProject.ID, "Inspect another project"), &otherRun); err != nil || otherRun.ID == "" {
 		t.Fatalf("other project run: %+v, %v", otherRun, err)
 	}
 	var filtered struct {
@@ -116,7 +116,7 @@ func TestWorkspaceListWithLocalService(t *testing.T) {
 	if err := json.Unmarshal(call("list", "--project", otherProject.ID), &filtered); err != nil || len(filtered.Runs) != 1 || filtered.Runs[0].ID != otherRun.ID {
 		t.Fatalf("other project runs: %+v, %v", filtered.Runs, err)
 	}
-	if _, err := invoke("run", "--project", "p-unknown", "task"); err == nil {
+	if _, err := invoke("project", "run", "p-unknown", "task"); err == nil {
 		t.Fatal("run accepted an unknown project")
 	}
 	var root struct {

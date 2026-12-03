@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -44,6 +45,9 @@ func Evaluate(ctx context.Context, evaluator Evaluator, request Request) (Decisi
 	if decision.Outcome != Allow && decision.Outcome != ApprovalRequired && decision.Outcome != Deny {
 		return denied, ErrInvalidDecision
 	}
+	if !utf8.ValidString(decision.Revision) || !utf8.ValidString(decision.InstanceID) || !utf8.ValidString(decision.PolicyEpoch) || !utf8.ValidString(decision.Reason) {
+		return denied, ErrInvalidDecision
+	}
 	if request.ExpectedRevision != "" && request.ExpectedRevision != decision.Revision {
 		return denied, ErrStaleRevision
 	}
@@ -70,7 +74,7 @@ func isNilEvaluator(evaluator Evaluator) bool {
 }
 
 func validValue(value string) bool {
-	if value == "" || strings.TrimSpace(value) != value {
+	if value == "" || !utf8.ValidString(value) || strings.TrimSpace(value) != value {
 		return false
 	}
 	return !strings.ContainsFunc(value, unicode.IsControl)
@@ -102,6 +106,9 @@ func validRequest(request Request) bool {
 		return false
 	}
 	if request.ApprovalID != "" && (request.ExpectedRevision == "" || !validDigest(request.ArgumentsDigest)) {
+		return false
+	}
+	if request.ArgumentsDigest != (ArgumentDigest{}) && !validDigest(request.ArgumentsDigest) {
 		return false
 	}
 	for _, scope := range request.Execution.RequestedScope {

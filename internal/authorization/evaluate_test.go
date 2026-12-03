@@ -24,6 +24,30 @@ func validTestRequest() Request {
 }
 
 func TestEvaluateValidDecisions(t *testing.T) {
+	for _, outcome := range []Outcome{Allow, Deny} {
+		t.Run("zero digest "+string(outcome), func(t *testing.T) {
+			request := validTestRequest()
+			request.ArgumentsDigest = ArgumentDigest{}
+			want := Decision{Outcome: outcome, Revision: "r", InstanceID: request.InstanceID, PolicyEpoch: request.PolicyEpoch}
+			got, err := Evaluate(context.Background(), evaluatorFunc(func(context.Context, Request) (Decision, error) { return want, nil }), request)
+			if err != nil || got != want {
+				t.Fatalf("zero optional digest: %+v, %v", got, err)
+			}
+		})
+	}
+	t.Run("valid replacement character", func(t *testing.T) {
+		request := validTestRequest()
+		request.Target.AttachmentID = "repo-\ufffd"
+		decision, err := Evaluate(context.Background(), evaluatorFunc(func(_ context.Context, received Request) (Decision, error) {
+			if received.Target.AttachmentID != request.Target.AttachmentID {
+				t.Fatal("valid identifier changed")
+			}
+			return Decision{Outcome: Allow, Revision: "r", InstanceID: request.InstanceID, PolicyEpoch: request.PolicyEpoch}, nil
+		}), request)
+		if err != nil || decision.Outcome != Allow {
+			t.Fatalf("valid Unicode rejected: %+v, %v", decision, err)
+		}
+	})
 	for _, outcome := range []Outcome{Allow, ApprovalRequired, Deny} {
 		t.Run(string(outcome), func(t *testing.T) {
 			request := validTestRequest()
@@ -56,6 +80,7 @@ func TestEvaluateValidDecisions(t *testing.T) {
 }
 
 func TestEvaluateRejectsInvalidRequests(t *testing.T) {
+	invalidUTF8 := string([]byte{'x', 0xff})
 	cases := []struct {
 		name   string
 		change func(*Request)
@@ -86,6 +111,21 @@ func TestEvaluateRejectsInvalidRequests(t *testing.T) {
 		{"approval without digest", func(r *Request) { r.ApprovalID = "approval"; r.ArgumentsDigest = ArgumentDigest{} }},
 		{"approval without revision", func(r *Request) { r.ApprovalID = "approval"; r.ExpectedRevision = "" }},
 		{"invalid revision", func(r *Request) { r.ExpectedRevision = " " }},
+		{"invalid instance UTF-8", func(r *Request) { r.InstanceID = invalidUTF8 }},
+		{"invalid principal UTF-8", func(r *Request) { r.Principal.ID = invalidUTF8 }},
+		{"invalid attachment UTF-8", func(r *Request) { r.Target.AttachmentID = invalidUTF8 }},
+		{"invalid scope UTF-8", func(r *Request) { r.Execution.RequestedScope = []string{invalidUTF8} }},
+		{"invalid operation UTF-8", func(r *Request) { r.Operation.ID = invalidUTF8 }},
+		{"invalid approval UTF-8", func(r *Request) { r.ApprovalID = invalidUTF8; r.ExpectedRevision = "r" }},
+		{"invalid optional digest UTF-8", func(r *Request) { r.ArgumentsDigest.Value = invalidUTF8 }},
+		{"optional digest without version", func(r *Request) { r.ArgumentsDigest.Version = 0 }},
+		{"optional digest without algorithm", func(r *Request) { r.ArgumentsDigest.Algorithm = "" }},
+		{"optional digest without value", func(r *Request) { r.ArgumentsDigest.Value = "" }},
+		{"invalid digest UTF-8", func(r *Request) {
+			r.ApprovalID = "approval"
+			r.ExpectedRevision = "r"
+			r.ArgumentsDigest.Value = invalidUTF8
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,6 +157,12 @@ func TestEvaluateRejectsEvaluatorFailures(t *testing.T) {
 	t.Run("unknown outcome", func(t *testing.T) { check(t, Decision{Outcome: "unknown", Revision: "r"}, nil, ErrInvalidDecision) })
 	t.Run("allow without revision", func(t *testing.T) { check(t, Decision{Outcome: Allow}, nil, ErrInvalidDecision) })
 	t.Run("approval without revision", func(t *testing.T) { check(t, Decision{Outcome: ApprovalRequired}, nil, ErrInvalidDecision) })
+	t.Run("allow with invalid UTF-8 revision", func(t *testing.T) {
+		check(t, Decision{Outcome: Allow, Revision: string([]byte{'r', 0xff}), InstanceID: request.InstanceID, PolicyEpoch: request.PolicyEpoch}, nil, ErrInvalidDecision)
+	})
+	t.Run("deny with invalid UTF-8 reason", func(t *testing.T) {
+		check(t, Decision{Outcome: Deny, Reason: string([]byte{'x', 0xff})}, nil, ErrInvalidDecision)
+	})
 	t.Run("allow with wrong epoch", func(t *testing.T) {
 		check(t, Decision{Outcome: Allow, Revision: "r", InstanceID: request.InstanceID, PolicyEpoch: "another-epoch"}, nil, ErrInvalidDecision)
 	})
