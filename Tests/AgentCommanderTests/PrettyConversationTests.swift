@@ -52,6 +52,8 @@ private let denial = "Permission to use mcp__commander__commander_network_online
         (.networkBoard, "Opening the task board", "Used the task board", "Couldn't use the task board", "used the task board"),
         (.frontendTools, "Listing app tools", "Listed app tools", "Couldn't list app tools", "listed app tools"),
         (.callFrontend, "Using an app tool", "Used an app tool", "App tool failed", "used an app tool"),
+        (.delegateProtected, "Requesting a protected worker", "Asked for a protected worker", "Protected worker request failed",
+         "asked for a protected worker"),
     ]
 
     @Test func everyCommanderToolHasItsTableWording() {
@@ -258,6 +260,53 @@ private let denial = "Permission to use mcp__commander__commander_network_online
         #expect(made[0].summary.text == "Listed extensions" && made[0].summary.failed == ["1 blocked"])
         #expect(made[0].summary.accessibilityLabel == "Activity, 2 steps, 1 blocked. Listed extensions")
         #expect(made[1].lines.map(\.sentence.plain) == ["Ran ls"])
+    }
+
+    /// A fixture derived from the adapter, not a captured live provider trace. The bridge sends a
+    /// protected delegation once (`localapi.Client.DoOnce`), which wraps any failure as an unknown
+    /// outcome, so the service's 503 refusal arrives as the MCP error text below. The line is a
+    /// failure whose reason keeps that whole message, and no sentence, tag or summary of the app's
+    /// own says a protected worker was started or accepted.
+    @Test func anUnavailableProtectedDelegationIsAFailureThatClaimsNoWorker() {
+        let refusal = "request may have been accepted; outcome is unknown: Commander API (503): protected execution is unavailable"
+        var wire = Wire()
+        wire.call("mcp__commander__commander_delegate_protected",
+                  detail: #"{"name":"vault","task":"t","kind":"review","idempotency_key":"k"}"#,
+                  result: refusal, error: "Tool failed.")
+        let made = groups(prettyItems(wire, live: CommanderLiveState(workers: ["w-1": "working"])))
+        #expect(made.count == 1)
+        let group = made[0]
+        #expect(group.lines.isEmpty && group.failures.count == 1)
+        let failure = group.failures[0]
+        #expect(failure.state == .failed)
+        #expect(failure.sentence.plain == "Protected worker request failed")
+        #expect(failure.tag == .failed)
+        #expect(failure.failure?.outcome == .failed)
+        #expect(failure.failure?.reason == refusal && failure.failure?.exact == refusal)
+        #expect(failure.failureLabel == "Protected worker request failed, failed, " + refusal)
+        #expect(group.summary.text.isEmpty && group.summary.notes.isEmpty && group.summary.failed == ["1 failed"])
+        // The uncertainty and the refusal both reach the visible and spoken failure detail.
+        for label in [failure.accessibilityLabel, failure.failureLabel] {
+            #expect(label.contains("request may have been accepted; outcome is unknown"))
+            #expect(label.contains("Commander API (503): protected execution is unavailable"))
+        }
+        // "accepted" is spoken only inside the adapter's message, where "may have been" and
+        // "outcome is unknown" qualify it. With that message taken out, the app's own words
+        // claim nothing.
+        let spoken = [failure.accessibilityLabel, failure.failureLabel, group.summary.accessibilityLabel].joined(separator: " ")
+        #expect(!group.summary.accessibilityLabel.contains(refusal))
+        let own = spoken.replacingOccurrences(of: refusal, with: "").lowercased()
+        for claim in ["accepted", "delegated", "started", "starting", "asked for a protected worker"] {
+            #expect(!own.contains(claim), "\(claim)")
+        }
+
+        // The words themselves: a request while open and when it returned, never a started worker.
+        let words = ActivityWords.commander(call("commander_delegate_protected", detail: #"{"name":"vault"}"#,
+                                                 result: #"{"id":"w-1","name":"other","state":"starting"}"#))
+        #expect(words.running.plain == "Requesting a protected worker")
+        #expect(words.done.plain == "Asked for a protected worker, vault")
+        #expect(words.phrase?.named == "asked for protected worker vault")
+        #expect(words.help == "Request protected worker")
     }
 
     @Test func aGroupWhoseCallsAllFailedHasNoSummary() {
