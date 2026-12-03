@@ -36,7 +36,11 @@ type CheckoutRoots func() ([]string, error)
 // The caller must provide current checkout roots and isolate worker processes
 // from this directory separately. The local owner and other processes running
 // as that user are trusted; this is not a boundary against a hostile same-UID
-// process moving directories or changing the environment between checks.
+// process moving directories, changing mounts or changing the environment
+// between checks. Detected mount transitions below the common ancestor are
+// refused; this may reject disjoint checkouts on separate volumes. Some mount
+// aliases may not be detected. Unknown checkouts remain outside the inventory
+// guarantee.
 func OpenSecurityStore(serviceStateDir string, roots CheckoutRoots) (*Directory, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -243,7 +247,12 @@ func rejectOverlap(d *Directory, path, resolved string) error {
 			break
 		}
 	}
-	return nil
+	checkoutPath, err := openTopologyPath(resolved)
+	if err != nil {
+		return err
+	}
+	defer closeTopologyPath(checkoutPath)
+	return comparableMountTopology(d.dirs, checkoutPath)
 }
 
 // checkoutGitDirectories resolves a checkout's .git file/directory and its
