@@ -286,6 +286,13 @@ func listGrants(file grantFile) []ProjectGrant {
 		}
 		slices.Sort(ids)
 		for _, id := range ids {
+			// The live tool registry also accepts a bare positive version.
+			// Include those legacy entries even when a tool is unavailable.
+			var version int
+			if json.Unmarshal(p.Tools[id], &version) == nil && version > 0 {
+				out = append(out, ProjectGrant{Project: filepath.Clean(p.Path), Tool: id, Version: version})
+				continue
+			}
 			var value struct {
 				Version  int             `json:"version"`
 				Settings json.RawMessage `json:"settings"`
