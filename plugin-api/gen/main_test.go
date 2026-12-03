@@ -1,6 +1,8 @@
 package main
 
 import (
+	"agentcommander/internal/agentsoperations/delegategen"
+
 	"bytes"
 	"os"
 	"path/filepath"
@@ -33,6 +35,17 @@ func copyContract(t *testing.T) string {
 	t.Helper()
 	copyOfRepository := t.TempDir()
 	if err := os.CopyFS(filepath.Join(copyOfRepository, "plugin-api"), os.DirFS("..")); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join("../..", delegategen.Source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(copyOfRepository, delegategen.Source)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
 	}
 	return copyOfRepository
