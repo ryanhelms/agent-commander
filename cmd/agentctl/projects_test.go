@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"agentcommander/internal/service"
@@ -63,11 +64,28 @@ func TestProjectListRejectsInvalidWorkspaceArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"project", "list", "--workspace"},
 		{"project", "list", "--workspace", ""},
+		{"project", "list", "--workspace", string([]byte{'w', '-', 0xff})},
 		{"project", "list", "--workspace", "w-1", "extra"},
 		{"project", "list", "--other", "w-1"},
 	} {
 		if _, err := projectCommand.call(args); err == nil {
 			t.Errorf("accepted invalid project listing arguments %q", args)
+		}
+	}
+}
+
+func TestProjectListWorkspaceUTF8(t *testing.T) {
+	call, err := projectCommand.call([]string{"project", "list", "--workspace", "w-\ufffd"})
+	if err != nil || call.method != "GET" || call.path != "/v1/projects?workspace_id=w-%EF%BF%BD" {
+		t.Fatalf("unexpected workspace selection: %+v, %v", call, err)
+	}
+}
+
+func TestProjectRootCommandsAppearInHelp(t *testing.T) {
+	help := usageText()
+	for _, line := range []string{"agentctl project root get PROJECT HOST", "agentctl project root set PROJECT HOST ROOT"} {
+		if !strings.Contains(help, line) {
+			t.Errorf("help is missing %q", line)
 		}
 	}
 }
@@ -131,6 +149,7 @@ func TestRunListProjectArguments(t *testing.T) {
 	}{
 		{[]string{"list"}, "/v1/runs"},
 		{[]string{"list", "--project", "p+one"}, "/v1/runs?project_id=p%2Bone"},
+		{[]string{"list", "--project", "p-\ufffd"}, "/v1/runs?project_id=p-%EF%BF%BD"},
 	} {
 		call, err := listCommand.call(tc.args)
 		if err != nil || call.method != "GET" || call.path != tc.path {
@@ -140,6 +159,7 @@ func TestRunListProjectArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"list", "--project"}, {"list", "--project", ""},
 		{"list", "--project", "../other"}, {"list", "--project", " p-one"},
+		{"list", "--project", string([]byte{'p', '-', 0xff})},
 		{"list", "--project", "p-one\n"}, {"list", "--project", "p-one", "extra"},
 	} {
 		if _, err := listCommand.call(args); err == nil {

@@ -24,7 +24,7 @@ func projectOperation(args []string) (string, string, any, error) {
 		return call.method, call.path, call.input, err
 	case len(args) == 1 && args[0] == "list":
 		return "GET", "/v1/projects", nil, nil
-	case len(args) == 3 && args[0] == "list" && args[1] == "--workspace" && args[2] != "":
+	case len(args) == 3 && args[0] == "list" && args[1] == "--workspace" && args[2] != "" && utf8.ValidString(args[2]):
 		return "GET", "/v1/projects?" + url.Values{"workspace_id": {args[2]}}.Encode(), nil, nil
 	case len(args) >= 1 && len(args) <= 2 && args[0] == "open":
 		path := "."

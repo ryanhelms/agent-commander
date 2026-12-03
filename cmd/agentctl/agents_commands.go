@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
@@ -84,7 +85,10 @@ var projectCommand = command{
   agentctl project list [--workspace WORKSPACE_ID]
                                          List registered projects
   agentctl project run [--open] [--client ID] PROJECT_ID TASK
-                                         Start in a registered project`,
+                                         Start in a registered project
+  agentctl project root get PROJECT HOST
+  agentctl project root set PROJECT HOST ROOT
+                                         Read or set a host's project root`,
 	call: func(args []string) (apiCall, error) {
 		if len(args) >= 2 && args[1] == "run" {
 			return projectRunCall(args[2:])
@@ -115,7 +119,7 @@ var listCommand = command{
 		if len(args) == 1 {
 			return apiCall{method: "GET", path: "/v1/runs"}, nil
 		}
-		if len(args) != 3 || args[1] != "--project" || strings.TrimSpace(args[2]) != args[2] || strings.ContainsFunc(args[2], unicode.IsControl) {
+		if len(args) != 3 || args[1] != "--project" || !utf8.ValidString(args[2]) || strings.TrimSpace(args[2]) != args[2] || strings.ContainsFunc(args[2], unicode.IsControl) {
 			return apiCall{}, errInvalidArgs
 		}
 		if _, err := localapi.Segment(args[2]); err != nil {
