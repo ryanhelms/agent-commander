@@ -26,6 +26,9 @@ var (
 // PolicyStore must be a protected, exclusively owned store with serialized,
 // durable atomic updates and fail-closed transaction recovery. A plain
 // directory or a source-controlled file is not an authoritative policy store.
+// UpdateAtomic must return a callback error unchanged and make no write when
+// the callback fails; any combined or uncertain result must not masquerade as
+// one of those exact callback errors.
 type PolicyStore interface {
 	InstanceID() (string, error)
 	ReadEntry(name string, maxBytes int64) ([]byte, bool, error)
@@ -43,10 +46,11 @@ type Persisted struct {
 }
 
 type policyDocument struct {
-	Version    int             `json:"version"`
-	InstanceID string          `json:"instance_id"`
-	Epoch      string          `json:"epoch"`
-	Policy     json.RawMessage `json:"policy"`
+	Version    int              `json:"version"`
+	InstanceID string           `json:"instance_id"`
+	Epoch      string           `json:"epoch"`
+	Policy     json.RawMessage  `json:"policy"`
+	Witness    *mutationWitness `json:"witness,omitempty"`
 }
 
 // PolicyVersion distinguishes revisions from different service instances or
@@ -144,6 +148,13 @@ func (p *Persisted) Replace(expected PolicyVersion, snapshot Snapshot) error {
 		if err != nil {
 			return nil, err
 		}
+		var document policyDocument
+		if err := json.Unmarshal(current, &document); err != nil {
+			return nil, ErrInvalidStoredPolicy
+		}
+		if document.Version == 2 {
+			return nil, ErrMutationWitnessRequired
+		}
 		if epoch != expected.Epoch || prior.Revision != expected.Revision {
 			return nil, authorization.ErrStaleRevision
 		}
@@ -204,7 +215,7 @@ func encodePolicyDocument(instanceID, epoch string, snapshot Snapshot) ([]byte, 
 
 func decodePolicyDocument(raw []byte, instanceID string) (Snapshot, string, error) {
 	var document policyDocument
-	if len(raw) == 0 || int64(len(raw)) > policySizeLimit || !utf8.Valid(raw) || json.Unmarshal(raw, &document) != nil || document.Version != 1 || document.InstanceID != instanceID || !validPolicyInstance(document.Epoch) {
+	if len(raw) == 0 || int64(len(raw)) > policySizeLimit || !utf8.Valid(raw) || json.Unmarshal(raw, &document) != nil || (document.Version != 1 && document.Version != 2) || document.InstanceID != instanceID || !validPolicyInstance(document.Epoch) {
 		return Snapshot{}, "", ErrInvalidStoredPolicy
 	}
 	canonical, err := json.Marshal(document)
@@ -212,6 +223,9 @@ func decodePolicyDocument(raw []byte, instanceID string) (Snapshot, string, erro
 		return Snapshot{}, "", ErrInvalidStoredPolicy
 	}
 	snapshot, err := decodeStaticPolicy(document.Policy, instanceID, document.Epoch)
+	if err == nil && (document.Version == 1 && document.Witness != nil || document.Version == 2 && !validMutationWitness(document.Witness, snapshot.Revision)) {
+		return Snapshot{}, "", ErrInvalidStoredPolicy
+	}
 	return snapshot, document.Epoch, err
 }
 

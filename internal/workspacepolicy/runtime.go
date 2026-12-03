@@ -73,6 +73,12 @@ func NewRuntime(policy *Persisted, source EvidenceSource) (*Runtime, error) {
 // gates. It does not reserve authority after the gates are released: callers
 // must independently fence and reauthorize execution and result delivery.
 func (r *Runtime) Evaluate(ctx context.Context, request authorization.Request) (authorization.Decision, error) {
+	return r.evaluate(ctx, request, nil)
+}
+
+// witnessedVersion is supplied only while the unique coordinator holds its
+// gate. The comparison is made within the same protected view as evaluation.
+func (r *Runtime) evaluate(ctx context.Context, request authorization.Request, witnessedVersion *PolicyVersion) (authorization.Decision, error) {
 	denied := authorization.Decision{Outcome: authorization.Deny}
 	if ctx == nil {
 		return denied, authorization.ErrInvalidRequest
@@ -98,10 +104,23 @@ func (r *Runtime) Evaluate(ctx context.Context, request authorization.Request) (
 			if err != nil {
 				return err
 			}
+			var doc policyDocument
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				return ErrInvalidStoredPolicy
+			}
+			if doc.Version == 2 && witnessedVersion == nil {
+				return ErrMutationWitnessRequired
+			}
+			if doc.Version != 2 && witnessedVersion != nil {
+				return ErrMutationWitnessRequired
+			}
+			version := PolicyVersion{InstanceID: r.policy.instanceID, Epoch: epoch, Revision: static.Revision}
+			if witnessedVersion != nil && version != *witnessedVersion {
+				return authorization.ErrStaleRevision
+			}
 			if request.InstanceID == "" || request.InstanceID != r.policy.instanceID || request.PolicyEpoch == "" || request.PolicyEpoch != epoch {
 				return authorization.ErrInvalidRequest
 			}
-			version := PolicyVersion{InstanceID: r.policy.instanceID, Epoch: epoch, Revision: static.Revision}
 			calls := 0
 			var evidenceErr error
 			err = r.evidence.WithSnapshot(ctx, version, func(evidence LiveEvidence) error {
@@ -135,6 +154,9 @@ func (r *Runtime) Evaluate(ctx context.Context, request authorization.Request) (
 				return evidenceErr
 			}
 			if err != nil {
+				if err == ctx.Err() && (err == context.Canceled || err == context.DeadlineExceeded) {
+					return err
+				}
 				return errors.Join(authorization.ErrUnavailable, err)
 			}
 			if calls != 1 {
@@ -146,6 +168,11 @@ func (r *Runtime) Evaluate(ctx context.Context, request authorization.Request) (
 		return callbackErr
 	})
 	if callbackErr != nil {
+		// Preserve separate store failures instead of masking them with a
+		// request-local callback error or cancellation.
+		if err != nil && err != callbackErr && err != ctx.Err() {
+			return denied, errors.Join(authorization.ErrUnavailable, callbackErr, err)
+		}
 		return denied, callbackErr
 	}
 	if err != nil {
