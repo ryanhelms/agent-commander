@@ -1,7 +1,6 @@
 package worktrees
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -85,7 +84,7 @@ func TestStandaloneCheckoutCopiesOnlySelectedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ReceiveStandalone(ctx, source, checkout, revision, t.TempDir(), bytes.NewReader(data)); err != nil {
+	if err := receiveStandaloneBytes(ctx, source, checkout, revision, t.TempDir(), data); err != nil {
 		t.Fatal(err)
 	}
 	candidate := repo.Prepare(ctx, source, "i-standalone", []string{revision}, []string{"sh", "-c", "test -f change"})

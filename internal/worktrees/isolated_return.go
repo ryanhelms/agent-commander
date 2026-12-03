@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -21,13 +22,32 @@ const maxStandaloneBundleBytes = 512 << 20
 // parent. It must also serialize pruning until the existing integration flow
 // has pinned the commit: imported objects have no ref and can be pruned.
 // A matching base alone does not prove which repository or actor sent a bundle.
-// The caller must supply a reader that unblocks on cancellation and enforce
-// time, CPU and storage quotas. Context cancellation cannot interrupt an
-// arbitrary blocked reader, and the input-size limit does not bound expanded
-// objects, traversal, generated packs or disk use.
-func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revision, scratchParent string, bundle io.Reader) error {
+// The context must have a deadline, and the caller must supply a conforming
+// BundleSource and enforce CPU and storage quotas. The input-size limit does
+// not bound expanded objects, traversal, generated packs or disk use.
+// Any error, including cancellation, may occur after unreferenced objects have
+// been written to the host; an error does not imply rollback.
+func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revision, scratchParent string, bundle BundleSource) (resultErr error) {
+	if ctx == nil {
+		return errors.New("bundle receipt requires a context with a deadline")
+	}
+	defer func() {
+		if err := bundleContextError(ctx); err != nil {
+			if resultErr != nil {
+				resultErr = errors.Join(resultErr, err)
+			} else {
+				resultErr = err
+			}
+		}
+	}()
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("bundle receipt requires a context with a deadline")
+	}
+	if err := bundleContextError(ctx); err != nil {
+		return err
+	}
 	worker, ok := strings.CutPrefix(assignment.Branch, "commander/")
-	if !ok || !idPattern.MatchString(worker) || !objectIDPattern.MatchString(target.Base) || assignment.Base != target.Base || !objectIDPattern.MatchString(revision) || len(revision) != len(target.Base) || !filepath.IsAbs(target.Path) || !filepath.IsAbs(scratchParent) || bundle == nil {
+	if !ok || !idPattern.MatchString(worker) || !objectIDPattern.MatchString(target.Base) || assignment.Base != target.Base || !objectIDPattern.MatchString(revision) || len(revision) != len(target.Base) || !filepath.IsAbs(target.Path) || !filepath.IsAbs(scratchParent) || nilBundleSource(bundle) {
 		return errors.New("recorded target, assignment, revision, private scratch and bundle are required")
 	}
 	path, err := filepath.EvalSymlinks(target.Path)
@@ -87,8 +107,11 @@ func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revisio
 	if err != nil {
 		return err
 	}
-	size, copyErr := io.Copy(bundleFile, io.LimitReader(bundle, maxStandaloneBundleBytes+1))
+	size, copyErr := io.Copy(bundleFile, io.LimitReader(contextBundleReader{ctx, bundle}, maxStandaloneBundleBytes+1))
 	closeErr := bundleFile.Close()
+	if err := bundleContextError(ctx); err != nil {
+		return errors.Join(err, copyErr, closeErr)
+	}
 	if copyErr != nil {
 		return copyErr
 	}
@@ -161,8 +184,64 @@ func ReceiveStandalone(ctx context.Context, target, assignment Checkout, revisio
 	if _, err := pack.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if _, err := run(path, pack, nil, "index-pack", "--stdin", "--strict"); err != nil {
-		return fmt.Errorf("import verified worker objects: %w", err)
+	return importVerifiedPack(ctx, func() error {
+		_, err := run(path, pack, nil, "index-pack", "--stdin", "--strict")
+		return err
+	})
+}
+
+// Cancellation and an import error are both significant. Objects may already
+// be present even when the import is canceled or returns an error.
+func importVerifiedPack(ctx context.Context, importPack func() error) error {
+	if err := bundleContextError(ctx); err != nil {
+		return err
 	}
-	return nil
+	err := importPack()
+	if err != nil {
+		err = fmt.Errorf("import verified worker objects: %w", err)
+	}
+	if ctxErr := bundleContextError(ctx); ctxErr != nil {
+		if err != nil {
+			return errors.Join(ctxErr, err)
+		}
+		return ctxErr
+	}
+	return err
+}
+
+func nilBundleSource(source BundleSource) bool {
+	if source == nil {
+		return true
+	}
+	v := reflect.ValueOf(source)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// contextBundleReader prevents successful completion after cancellation and
+// rejects broken readers instead of spinning or trusting invalid byte counts.
+type contextBundleReader struct {
+	ctx    context.Context
+	source BundleSource
+}
+
+func (r contextBundleReader) Read(p []byte) (int, error) {
+	if err := bundleContextError(r.ctx); err != nil {
+		return 0, err
+	}
+	n, err := r.source.ReadContext(r.ctx, p)
+	if ctxErr := bundleContextError(r.ctx); ctxErr != nil {
+		return 0, errors.Join(ctxErr, err)
+	}
+	if n < 0 || n > len(p) {
+		return 0, errors.New("bundle source returned an invalid byte count")
+	}
+	if n == 0 && err == nil && len(p) != 0 {
+		return 0, io.ErrNoProgress
+	}
+	return n, err
 }

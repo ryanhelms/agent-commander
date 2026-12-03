@@ -7,7 +7,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+type testMemoryBundle struct{ *bytes.Reader }
+
+func (b testMemoryBundle) ReadContext(ctx context.Context, p []byte) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return b.Read(p)
+}
+
+func receiveStandaloneBytes(ctx context.Context, target, assignment Checkout, revision, scratch string, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return ReceiveStandalone(ctx, target, assignment, revision, scratch, testMemoryBundle{bytes.NewReader(data)})
+}
 
 func standaloneBundle(t *testing.T, checkout Checkout) ([]byte, string) {
 	t.Helper()
@@ -58,20 +74,20 @@ func TestReceiveStandalonePreservesHostUntilIntegration(t *testing.T) {
 	}
 	wrongAssignment := worker
 	wrongAssignment.Branch = "commander/other-worker"
-	if err := ReceiveStandalone(ctx, target, wrongAssignment, revision, t.TempDir(), bytes.NewReader(bundle)); err == nil {
+	if err := receiveStandaloneBytes(ctx, target, wrongAssignment, revision, t.TempDir(), bundle); err == nil {
 		t.Fatal("bundle for a different assignment branch was accepted")
 	}
-	if err := ReceiveStandalone(ctx, target, worker, target.Base, t.TempDir(), bytes.NewReader(bundle)); err == nil {
+	if err := receiveStandaloneBytes(ctx, target, worker, target.Base, t.TempDir(), bundle); err == nil {
 		t.Fatal("bundle with a different reported revision was accepted")
 	}
-	if err := ReceiveStandalone(ctx, target, worker, revision, target.Path, bytes.NewReader(bundle)); err == nil {
+	if err := receiveStandaloneBytes(ctx, target, worker, revision, target.Path, bundle); err == nil {
 		t.Fatal("scratch inside the target checkout was accepted")
 	}
 	wrongAssignment.Base = "0000000000000000000000000000000000000000"
-	if err := ReceiveStandalone(ctx, target, wrongAssignment, revision, t.TempDir(), bytes.NewReader(bundle)); err == nil {
+	if err := receiveStandaloneBytes(ctx, target, wrongAssignment, revision, t.TempDir(), bundle); err == nil {
 		t.Fatal("assignment with a different base was accepted")
 	}
-	if err := ReceiveStandalone(ctx, target, worker, revision, t.TempDir(), bytes.NewReader(bundle)); err != nil {
+	if err := receiveStandaloneBytes(ctx, target, worker, revision, t.TempDir(), bundle); err != nil {
 		t.Fatalf("receive worker commit: %v", err)
 	}
 	afterRefs, err := git(ctx, target.Path, "show-ref")
@@ -153,7 +169,7 @@ func TestReceiveStandaloneRejectsForeignAndNonDescendant(t *testing.T) {
 		{"corrupt", []byte("not a bundle"), nonDescendantRev},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := ReceiveStandalone(ctx, target, worker, test.revision, t.TempDir(), bytes.NewReader(test.data)); err == nil {
+			if err := receiveStandaloneBytes(ctx, target, worker, test.revision, t.TempDir(), test.data); err == nil {
 				t.Fatal("invalid bundle was accepted")
 			}
 			if _, err := git(ctx, target.Path, "cat-file", "-e", test.revision); err == nil {
@@ -258,7 +274,7 @@ func TestReceiveStandaloneValidatesAllNewCommitHistory(t *testing.T) {
 						t.Fatal("test commit already exists in the host")
 					}
 				}
-				err = ReceiveStandalone(ctx, target, worker, revision, t.TempDir(), bytes.NewReader(bundle))
+				err = receiveStandaloneBytes(ctx, target, worker, revision, t.TempDir(), bundle)
 				if reject {
 					if err == nil || !strings.Contains(err.Error(), "history introduces commits outside the recorded base") {
 						t.Fatalf("expected an out-of-base history error, got %v", err)

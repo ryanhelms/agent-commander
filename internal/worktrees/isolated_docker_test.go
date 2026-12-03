@@ -1,7 +1,6 @@
 package worktrees
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -73,7 +72,7 @@ g bundle create /workspace/worker-return.bundle commander/docker-worker
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ReceiveStandalone(context.Background(), source, checkout, worker.Base, t.TempDir(), bytes.NewReader(bundle)); err != nil {
+	if err := receiveStandaloneBytes(context.Background(), source, checkout, worker.Base, t.TempDir(), bundle); err != nil {
 		t.Fatalf("receive isolated guest commit: %v", err)
 	}
 	actual, err := Source(context.Background(), source.Path)

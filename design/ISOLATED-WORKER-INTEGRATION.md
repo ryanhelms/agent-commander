@@ -98,8 +98,11 @@ still requires runs to access all of their authorized attachments.
    authority, and use the existing return verifier before integration. The
    verifier checks branch, revision, integrity, base ancestry and that every
    newly reachable commit descends from the recorded base. These history checks
-   do not authorize the repository, sender or result. Quota
-   decompression and execution, give the bundle reader a deadline, and pin
+   do not authorize the repository, sender or result. Receipt now requires a
+   deadline and an explicitly cancellation-aware source, but a future caller
+   must verify its source honors that contract. Receipt preserves an observed
+   cancellation and its cause; no error implies host object writes were rolled
+   back. Quota decompression and execution, and pin
    accepted objects against pruning until integration or cleanup. Do not
    advance the coordinator checkout until the existing tested integration.
 10. **`internal/provider/local.go`, `runner.go`, `internal/service/agents_plugin.go`,
