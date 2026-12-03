@@ -48,6 +48,7 @@
 # that are not linked into agentctl or the app.
 
 # --- Go: contract ---
+plugin-api/delegategen/*.go                 agents      # standalone Agents adapter generator
 plugin-api/gen/*.go                         root        # build tool: writes the tool catalog from mcpbridge (item 0.1)
 plugin-api/*.go                             kernel      # the contract ("Contract and SDKs")
 
@@ -86,6 +87,7 @@ internal/agents/*.go                        agents      # shared managed status 
 internal/worktrees/*.go                     agents      # run worktrees and integration
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
+internal/agentsoperations/delegategen/*.go  agents      # Agents delegation generator
 internal/agentsoperations/*.go              agents      # typed Agents operation adapters
 internal/mcpbridge/network*.go              network     # the network tools
 internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)

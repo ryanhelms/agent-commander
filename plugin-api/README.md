@@ -74,7 +74,7 @@ the descriptor, owner namespace, nested schemas, and duplicate ID and version.
 The installed-plugin report includes problems from that validation alongside
 other contribution problems. A future consumer must validate the handler
 binding, and the handler must enforce the caller's actual authority. CLI and MCP
-generation from these entries is not implemented yet.
+general generation from these entries is not implemented yet.
 
 `service.OperationBindings` supplies an in-process view of descriptions that
 match a system feature's route registration. It reports missing, duplicate or
@@ -82,6 +82,15 @@ incompatible bindings and omits them from that view. This view does not call a
 handler or authorize anyone. Third-party descriptions remain visible as
 metadata but have no executable operation binding yet; their scoped tools keep
 using the existing grant and host path. There is no external binding catalog.
+
+For delegation only, Agents owns `internal/agentsoperations/delegate_bindings.json`,
+which contains its versioned operation descriptor and explicit CLI/MCP compatibility
+mapping. `make generate` produces the Agents adapter and managed MCP input from
+that source; the generator rejects unsupported mapping and input schema changes.
+If the generated Go file is absent, recover it without the MCP bridge with
+`GOWORK=off go run ./plugin-api/delegategen -repo .`.
+The service still authenticates and authorizes the actual call. These generated
+bindings do not implement external-client enrollment or general plugin parity.
 
 For the contributed delegation operation, focused checks compare the managed
 MCP input fields to the descriptor, exercise each advertised field through the

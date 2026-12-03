@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "operation": {
+    "id": "commander.agents.delegate",
+    "version": 1,
+    "description": "Delegate an assignment to a worker in a run.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "name",
+        "task"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "research",
+            "review",
+            "coding"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      }
+    },
+    "result_schema": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "error_schema": {
+      "type": "object"
+    },
+    "authority": {
+      "action": "agent.delegate"
+    },
+    "retry": "idempotency_key",
+    "progress": "none"
+  },
+  "cli_run": "positional",
+  "cli_parent": "positional",
+  "mcp_run": "session",
+  "mcp_parent": "session",
+  "cli_empty": "omit",
+  "mcp_empty": "include",
+  "mcp_kind": "string",
+  "fields": [
+    {
+      "field": "name",
+      "go": "Name",
+      "cli": "name",
+      "mcp": "required",
+      "description": ""
+    },
+    {
+      "field": "task",
+      "go": "Task",
+      "cli": "task",
+      "mcp": "required",
+      "description": ""
+    },
+    {
+      "field": "client",
+      "go": "Client",
+      "cli": "flag",
+      "mcp": "optional",
+      "description": "choose an available client for this worker; omit to inherit the run's client"
+    },
+    {
+      "field": "host",
+      "go": "Host",
+      "cli": "flag",
+      "mcp": "optional",
+      "description": "configured SSH host alias; omit for this Mac"
+    },
+    {
+      "field": "kind",
+      "go": "Kind",
+      "cli": "flag",
+      "mcp": "optional",
+      "description": "research, review, or coding; coding uses an isolated Git worktree"
+    },
+    {
+      "field": "idempotency_key",
+      "go": "Key",
+      "cli": "flag",
+      "mcp": "optional",
+      "description": "reuse this key when retrying the same delegation"
+    }
+  ],
+  "cli_names": [
+    "delegate",
+    "delegate-coding"
+  ],
+  "mcp_name": "commander_delegate",
+  "mcp_description": "Launch a managed worker under your assignment in this run.",
+  "mcp_roles": [
+    "coordinator",
+    "worker"
+  ]
+}
