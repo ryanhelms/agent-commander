@@ -130,7 +130,10 @@ private func catalogDifferences(registered: Set<String>, displayed: Set<String>)
         let cases: [(CommanderTool, String?, String?, String?, String?)] = [
             (.delegate, #"{"name":"scout","task":"t","kind":"research","host":"lab"}"#, #"{"id":"worker-123456789","name":"scout","state":"starting"}"#,
              "scout · research · on lab", "scout · worker worker-1 · starting"),
-            (.ask, #"{"question":"Which database?"}"#, question("req-1", "pending"), "“Which database?”", "request req-1"),
+            // Only the reported state: the response is never read as a started worker's record.
+            (.delegateProtected, #"{"name":"vault","task":"t","kind":"review","idempotency_key":"k"}"#,
+             #"{"id":"worker-123456789","name":"vault","state":"starting"}"#, "vault · review", "starting"),
+            (.ask,#"{"question":"Which database?"}"#, question("req-1", "pending"), "“Which database?”", "request req-1"),
             (.wait, #"{"request_id":"req-1","timeout_seconds":45}"#, question("req-1", "answered", answer: "Postgres"),
              "request req-1 · up to 45s", "answer “Postgres”"),
             (.withdrawQuestion, #"{"request_id":"req-1"}"#, question("req-1", "cancelled"), "request req-1", "cancelled"),
@@ -518,6 +521,54 @@ private func catalogDifferences(registered: Set<String>, displayed: Set<String>)
         #expect(flow.calls.count == 2)
         #expect(flow.status == .failed)
         #expect(flow.failedCalls == 1)
+    }
+
+    /// A fixture derived from the adapter, not a captured live provider trace. The bridge sends a
+    /// protected delegation once (`localapi.Client.DoOnce`), which wraps any failure as an unknown
+    /// outcome, so the service's 503 refusal arrives as the MCP error text below. It reads as
+    /// failed: the uncertainty and the refusal stay in the call's failure detail, and nothing says
+    /// a protected worker was accepted or launched.
+    @Test func anUnavailableProtectedDelegationIsFailedAndClaimsNoWorker() throws {
+        let arguments = #"{"name":"vault","task":"t","kind":"review","idempotency_key":"k"}"#
+        let refusal = "request may have been accepted; outcome is unknown: Commander API (503): protected execution is unavailable"
+        var wire = Wire()
+        wire.call("mcp__commander__commander_delegate_protected", detail: arguments,
+                  result: refusal, error: "Tool failed.")
+        let flow = try #require(workflows(items(wire)).first)
+        #expect(flow.link == .single && flow.calls.count == 1)
+        #expect(flow.title == "Request protected worker")
+        #expect(flow.status == .failed)
+        #expect(flow.failedCalls == 1)
+        // What was asked stays; nothing came back to summarise.
+        #expect(flow.summary == "vault · review")
+        #expect(flow.outcome == nil)
+        let call = flow.calls[0]
+        #expect(call.tool == .delegateProtected && call.status == .failed)
+        #expect(call.response == nil && call.responseSummary == nil && call.operationState == nil)
+        let label = flow.accessibilityLabel
+        #expect(label.contains("Failed") && label.contains("1 failed call"))
+        for claim in ["Accepted", "Complete", "Running", "starting", "worker-"] {
+            #expect(!label.contains(claim), "\(claim)")
+        }
+        // The original call keeps the adapter's whole message: the unknown outcome and the refusal.
+        guard case .tool(_, _, let result) = flow.entries[0].kind else { Issue.record("no call"); return }
+        #expect(result?.output == refusal && result?.error == "Tool failed.")
+        let detail = ActivityFailureWords.read(try #require(result), status: .failed)
+        #expect(detail.outcome == .failed)
+        #expect(detail.reason == refusal && detail.exact == refusal && detail.rest == nil)
+        #expect(detail.reason.contains("outcome is unknown"))
+        #expect(detail.reason.contains("Commander API (503): protected execution is unavailable"))
+
+        // A worker in the run with any state does not turn the refused request into a started one.
+        let live = CommanderLiveState(workers: ["worker-123456789": "working"])
+        let annotated = CommanderActivity.annotate(wire.entries, live: live)
+        let unchanged = try #require(workflows(ConversationActivity.items(TranscriptEntry.displayed(annotated))).first)
+        #expect(unchanged.status == .failed && unchanged.outcome == nil)
+
+        // While the request is open it is running, not accepted.
+        var open = Wire()
+        open.call("commander_delegate_protected", detail: arguments)
+        #expect(workflows(items(open)).first?.status == .running)
     }
 
     @Test func mixedRecipientOutcomesArePartial() throws {

@@ -18,6 +18,7 @@ func systemCommands() []command {
 	return []command{
 		startCommand,
 		runCommand,
+		runProtectedCommand,
 		projectCommand,
 		catalogCommand,
 		pluginsCommand,
@@ -29,6 +30,7 @@ func systemCommands() []command {
 		terminalCommand,
 		delegateCommand,
 		delegateCodingCommand,
+		delegateProtectedCommand,
 		integrateCommand,
 		withdrawQuestionCommand,
 		resultCommand,
