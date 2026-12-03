@@ -35,6 +35,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Changed
 
+- Native QA build and launch are temporarily unavailable while their state and signing-metadata placement is moved out of the checkout. Existing QA status and stop remain available.
 - The Mac app uses the service route catalog for owner requests and event feeds, with the existing reconnect behavior and selected-host handling.
 - Frontend tool calls reject ambiguous JSON arguments before they reach the app.
 - In the Pretty transcript, the last line shows three circling coral dots while an agent works on its turn, and a soft band of light sweeps across its label. A running background job's label shimmers the same way. Both stand still with Reduce Motion.

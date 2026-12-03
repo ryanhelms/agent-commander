@@ -33,6 +33,15 @@ BUILD_SETTINGS = (
 SWIFT_ONLY_ROOTS = {"Sources", "Tests", "design"}
 
 
+def require_safe_qa_start():
+    # The existing QA service state and signer-derived helper key are under
+    # the checkout. Do not create or reuse them until placement is verified.
+    raise ValueError(
+        "native QA build and launch are unavailable until a safe external "
+        "state and signing-metadata location is implemented; status and stop remain available"
+    )
+
+
 def output(*args, cwd=ROOT):
     return subprocess.check_output(args, cwd=cwd).strip()
 
@@ -203,6 +212,7 @@ def launch(name, executable, *args):
 
 
 def run():
+    require_safe_qa_start()
     if not owned_process("service", SERVICE):
         if socket_ready():
             raise ValueError(f"an untracked process owns the isolated socket {SOCKET}")
@@ -220,6 +230,7 @@ def run():
 
 
 def build():
+    require_safe_qa_start()
     if os.environ.get("QA_CONFIG") != "debug":
         raise ValueError("native QA requires CONFIG=debug to enable its isolated network fixture")
     revision = output("git", "rev-parse", "HEAD").decode()
@@ -299,6 +310,8 @@ def main():
         choices = ", ".join(sorted(actions))
         raise ValueError(f"expected one of: {choices}")
     action = sys.argv[1]
+    if action in {"qa-native", "qa-native-build"}:
+        require_safe_qa_start()
     if len(os.fsencode(SOCKET)) > 103:
         raise ValueError(f"worktree path is too long for the native QA Unix socket: {SOCKET}")
     os.umask(0o077)
