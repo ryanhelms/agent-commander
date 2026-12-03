@@ -99,24 +99,30 @@ struct CoordinatorConsole: View {
 
     /// Pretty on an ACP-bound coordinator: the structured console at the
     /// console's own inset, then the error and the waiting-request notices. Each notice opens its
-    /// request where it is answered; the coordinator holds no reply form.
+    /// request where it is answered; the coordinator holds no reply form. The first waiting
+    /// request that names its tool call is drawn read-only in the console in place of its notice:
+    /// the call, the offered choices as text, and Open request for that exact request.
     private func prettyScrollback(session: NativeSession) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let linked = awaiting.first { $0.toolCall != nil }
+        let notices = awaiting.filter { $0.id != linked?.id }
+        return VStack(alignment: .leading, spacing: 0) {
             // Stories open each waiting request through the same route as its notice below.
-            PrettyACPConsole(worker: coordinator, session: session, density: .regular, inset: 17,
+            PrettyACPConsole(worker: coordinator, session: session, linkedRequest: linked,
+                             openLinkedRequest: linked.map { exact in { openRequest(exact) } },
+                             density: .regular, inset: 17,
                              stories: .opens(awaiting) { request in openRequest(request) })
             VStack(alignment: .leading, spacing: 8) {
                 if let error = coordinator.error, !error.isEmpty {
                     ConsoleNotice(text: error, state: coordinator.state)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(awaiting) { request in
+                ForEach(notices) { request in
                     AttentionNotice(request: request, detail: detail(for: request)) { openRequest(request) }
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 17)
-            .padding(.vertical, (coordinator.error?.isEmpty == false || !awaiting.isEmpty) ? 8 : 0)
+            .padding(.vertical, (coordinator.error?.isEmpty == false || !notices.isEmpty) ? 8 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Term.background)

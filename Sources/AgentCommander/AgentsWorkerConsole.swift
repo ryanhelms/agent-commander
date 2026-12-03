@@ -155,7 +155,10 @@ struct WorkerTile: View {
     @ViewBuilder private var well: some View {
         if let session = prettySession {
             // The tile's own Reply to request action routes the worker's request by exact ID.
-            PrettyACPConsole(worker: worker, session: session, density: .compact,
+            // An approval that names its tool call is also drawn read-only, with the same route.
+            PrettyACPConsole(worker: worker, session: session,
+                             linkedRequest: worker.request.flatMap { $0.toolCall == nil ? nil : $0 },
+                             openLinkedRequest: actions.openRequest, density: .compact,
                              stories: actions.openRequest.map { open in
                                  ActivityStoryContext.opens(worker.request.map { [$0] } ?? []) { _ in open() }
                              })

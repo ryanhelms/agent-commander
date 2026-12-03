@@ -432,6 +432,152 @@ private struct PrettyApprovalHost: View {
     }
 }
 
+/// What the wall tile's request routes were asked to open, in order.
+@MainActor private final class WallRequestRouteProbe {
+    var opened: [RequestPresentation] = []
+}
+
+/// The wall tile as the cockpit window composes it (`CockpitScreen.tile`), around an approval that
+/// names its tool call. The Agents actions come from the window's intents. Open request is bound
+/// to the worker's own request. The tile gets no reply context, and `SystemPlugins.workerConsole`
+/// draws the `WorkerTile`. A second pending request from the same worker is the decoy: the tile
+/// offers a route to it, and Open request must not take it.
+@MainActor @Test func aWallTileShowsItsApprovalReadOnlyAndOpensThatRequestOnce() async throws {
+    var exact = request(id: "q-wall-exact", question: "Approve this write?", choices: [
+        QuestionChoice(id: "allow-write", label: "Allow this write"), QuestionChoice(id: "deny-write", label: "Refuse this write")])
+    exact.toolCall = QuestionToolCall(tool: "acme.jira.create_issue", version: 3,
+                                     project: "/tmp/exact-relay", arguments: .object(["summary": .string("Only this issue")]),
+                                     digest: "sha256:wall-exact-fixture")
+    var decoy = request(id: "q-wall-decoy", question: "Approve the other write?", choices: [
+        QuestionChoice(id: "allow-other", label: "Allow the other write"), QuestionChoice(id: "deny-other", label: "Refuse the other write")])
+    decoy.toolCall = QuestionToolCall(tool: "acme.jira.delete_issue", version: 1,
+                                     project: "/tmp/decoy-relay", arguments: .object(["summary": .string("Never this issue")]),
+                                     digest: "sha256:wall-decoy-fixture")
+    var worker = WorkerPresentation(
+        id: "w-1", shortID: "w-1", name: exact.workerName, client: .claude, host: "build-01", platform: .localMac,
+        location: "issue-391", locationIsBranch: true, task: "Review the retry policy and report what fails.",
+        output: "", error: nil, state: .needsInput, isCoordinator: false, lineage: ["Retry policy", exact.workerName],
+        control: .held, request: exact, startedAt: nil,
+        session: NativeSession(harnessInstance: "h-1", sessionID: "s-1"))
+    worker.pendingRequests = [exact, decoy]
+
+    // The window's intents, from the fixture store: an answer or a follow-up would be recorded there.
+    let store = PreviewStore(scenario: .coordinatorWall)
+    let answersBefore = store.answers, resolvedBefore = store.resolvedLog, typedBefore = store.typed
+    let probe = WallRequestRouteProbe()
+    var tileActions = SystemPlugins.workerConsoleActions(
+        for: worker, variant: .wall, in: DesignFixture.actions(for: store), ui: store.ui,
+        allowsControl: SystemPlugins.providerAllowsControl(for: worker),
+        openWorker: {}, focusWorker: {}, confirmStop: {},
+        openBlockingRequest: { request in probe.opened.append(request) })
+    // As the window binds them: the worker's first request, and its next one in the status line.
+    tileActions.openRequest = worker.request.map { request in { probe.opened.append(request) } }
+    tileActions.openFurtherRequest = worker.allRequests.dropFirst().first.map { request in { probe.opened.append(request) } }
+
+    let view = ThemeCanvas {
+        SystemPlugins.workerConsole(for: worker, variant: .wall, identityOnly: false, isKeyFocused: false,
+                                    reply: nil, actions: tileActions, menuPresented: .constant(false),
+                                    source: nil, providerSession: nil, actionAccessory: nil)
+            .frame(width: 420, height: 840)
+    }
+    let tree = try await MultiplayerAX.nodes(of: view, width: 420) { nodes in
+        let link = nodes.first { $0.label == "Open request" && $0.role == "AXButton" }
+        _ = link?.object?.perform(NSSelectorFromString("accessibilityPerformPress"))
+    }
+    func text(_ node: MultiplayerAXNode) -> String { node.label + node.value }
+
+    // This is the tile, with its status line, and its linked block is the worker's first request.
+    #expect(tree.contains { $0.role == "AXButton" && $0.label == "View request q-wall-exact from \(worker.name)" })
+    #expect(tree.contains { $0.label == "Request q-wall-exact" })
+    #expect(tree.filter { $0.label == "Open request" && $0.role == "AXButton" }.count == 1)
+
+    // The call, read-only: its tool and its arguments, once.
+    #expect(tree.filter { $0.label == "The call that would run" }.count == 1)
+    #expect(tree.contains { text($0).contains("acme.jira.create_issue") })
+    #expect(tree.contains { text($0).contains("Only this issue") })
+
+    // The original choices are text. The wall offers no answer: no choice button, no reply field.
+    for choice in ["Allow this write", "Refuse this write"] {
+        #expect(tree.contains { $0.role != "AXButton" && text($0).contains(choice) }, "\(choice) is not shown as text")
+        #expect(!tree.contains { $0.role == "AXButton" && text($0).contains(choice) }, "\(choice) is a button")
+    }
+    #expect(!tree.contains { $0.role == "AXButton" && $0.label.contains("Send reply") })
+    #expect(!tree.contains { ["AXTextField", "AXTextArea"].contains($0.role) && $0.label.contains("Reply") })
+
+    // The decoy is reachable only by its own status-line action, and none of it is drawn.
+    #expect(tree.contains { $0.role == "AXButton" && $0.label == "Show the next of 2 pending requests from \(worker.name)" })
+    #expect(!tree.contains { text($0).contains("q-wall-decoy") || text($0).contains("Never this issue")
+        || text($0).contains("the other write") })
+
+    // One press of Open request routes the exact request once, and sends nothing.
+    #expect(probe.opened.map(\.id) == ["q-wall-exact"])
+    #expect(probe.opened == [exact])
+    #expect(store.answers == answersBefore && store.resolvedLog == resolvedBefore && store.typed == typedBefore)
+}
+
+/// The coordinator console around three waiting requests: one that names no call, then two write
+/// approvals. The first approval is the linked block; the other two keep their notices. Open
+/// request routes that exact approval once, and the coordinator offers no answer to it.
+@MainActor @Test func theCoordinatorShowsItsFirstApprovalReadOnlyAndOpensThatRequestOnce() async throws {
+    let plain = request(id: "q-coord-plain", question: "Which branch should the fix target?")
+    var exact = request(id: "q-coord-exact", question: "Approve this write?", choices: [
+        QuestionChoice(id: "allow-write", label: "Allow this write"), QuestionChoice(id: "deny-write", label: "Refuse this write")])
+    exact.toolCall = QuestionToolCall(tool: "acme.jira.create_issue", version: 3,
+                                     project: "/tmp/exact-relay", arguments: .object(["summary": .string("Only this issue")]),
+                                     digest: "sha256:coord-exact-fixture")
+    var decoy = request(id: "q-coord-decoy", question: "Approve the other write?", choices: [
+        QuestionChoice(id: "allow-other", label: "Allow the other write"), QuestionChoice(id: "deny-other", label: "Refuse the other write")])
+    decoy.toolCall = QuestionToolCall(tool: "acme.jira.delete_issue", version: 1,
+                                     project: "/tmp/decoy-relay", arguments: .object(["summary": .string("Never this issue")]),
+                                     digest: "sha256:coord-decoy-fixture")
+    let coordinator = WorkerPresentation(
+        id: "w-0", shortID: "w-0", name: "Coordinator", client: .claude, host: "build-01", platform: .localMac,
+        location: "issue-391", locationIsBranch: true, task: "Coordinate the retry policy review.",
+        output: "", error: nil, state: .running, isCoordinator: true, lineage: ["Retry policy"],
+        control: .held, request: nil, startedAt: nil,
+        session: NativeSession(harnessInstance: "h-0", sessionID: "s-0"))
+    let probe = WallRequestRouteProbe()
+
+    let view = ThemeCanvas {
+        CoordinatorConsole(coordinator: coordinator, assignment: "", startedAt: nil,
+                           awaiting: [plain, exact, decoy],
+                           openRequest: { request in probe.opened.append(request) })
+            .frame(width: 520, height: 900)
+    }
+    let tree = try await MultiplayerAX.nodes(of: view, width: 520) { nodes in
+        let link = nodes.first { $0.label == "Open request" && $0.role == "AXButton" }
+        _ = link?.object?.perform(NSSelectorFromString("accessibilityPerformPress"))
+    }
+    func text(_ node: MultiplayerAXNode) -> String { node.label + node.value }
+
+    // One linked block, for the first approval, with its call once.
+    #expect(tree.contains { $0.label == "Request q-coord-exact" })
+    #expect(tree.filter { $0.label == "Open request" && $0.role == "AXButton" }.count == 1)
+    #expect(tree.filter { $0.label == "The call that would run" }.count == 1)
+    #expect(tree.contains { text($0).contains("acme.jira.create_issue") })
+    #expect(tree.contains { text($0).contains("Only this issue") })
+
+    // Its choices are text, and the coordinator holds no answer to it.
+    for choice in ["Allow this write", "Refuse this write"] {
+        #expect(tree.contains { $0.role != "AXButton" && text($0).contains(choice) }, "\(choice) is not shown as text")
+        #expect(!tree.contains { $0.role == "AXButton" && text($0).contains(choice) }, "\(choice) is a button")
+    }
+    #expect(!tree.contains { $0.role == "AXButton" && $0.label.contains("Send reply") })
+    #expect(!tree.contains { ["AXTextField", "AXTextArea"].contains($0.role) && $0.label.contains("Reply") })
+
+    // The linked request has no second notice. The other two keep theirs, and none of the
+    // decoy's call or choices is drawn.
+    func notice(_ id: String) -> Bool {
+        tree.contains { $0.role == "AXButton" && $0.label == "\(exact.workerName) needs input. Show request \(id)." }
+    }
+    #expect(!notice("q-coord-exact"))
+    #expect(notice("q-coord-plain") && notice("q-coord-decoy"))
+    #expect(!tree.contains { text($0).contains("Never this issue") || text($0).contains("the other write") })
+
+    // One press of Open request routes the exact request once.
+    #expect(probe.opened == [exact])
+}
+
 @MainActor @Test func contributedApprovalDetailKeepsTheOfferedDecisionID() async throws {
     let probe = PrettyApprovalProbe()
     var exact = request(id: "q-contributed", question: "Approve this write?", choices: [

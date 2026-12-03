@@ -235,8 +235,14 @@ struct PrettyACPConsole: View {
     let entries: [TranscriptEntry]
     let session: NativeSession
     /// The request shown as a form. Pass it only with `reply`, on the surface that answers it.
+    /// A surface that only shows a request passes `linkedRequest`.
     var request: RequestPresentation? = nil
     var reply: ReplyContext? = nil
+    /// A request this surface shows but does not answer (a wall tile, the coordinator): its call
+    /// and choices read-only. Ignored where `reply` is set.
+    var linkedRequest: RequestPresentation? = nil
+    /// Opens `linkedRequest`, by its exact ID, where it is answered.
+    var openLinkedRequest: (() -> Void)? = nil
     var density: PrettyDensity = .regular
     /// Overrides the density's horizontal inset, to line up with a surface's own padding.
     var inset: CGFloat? = nil
@@ -303,7 +309,8 @@ struct PrettyACPConsole: View {
             // (the focused worker). Their drafts stay in `ElicitationModel`, never in the stream.
             let inlineContent = fills ? requestAccessory?.inlineContent(metrics.inset) : nil
             let answers = request != nil && reply != nil
-            if answers || inlineContent != nil {
+            let linked = reply == nil ? linkedRequest : nil
+            if answers || linked != nil || inlineContent != nil {
                 // The request area is the stack's one last part: the form, then the input
                 // requests. It takes its own height when there is room. In less room the form's
                 // text and choices and the input requests shrink towards their floors and scroll
@@ -314,6 +321,9 @@ struct PrettyACPConsole: View {
                     if let request, let reply {
                         PrettyRequestForm(request: request, context: reply, density: density,
                                           planDecision: planDecision(for: request, reply: reply, status: status))
+                            .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
+                    } else if let linked {
+                        PrettyRequestForm(request: linked, context: nil, density: density, open: openLinkedRequest)
                             .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     }
                     if let inlineContent {
@@ -376,11 +386,13 @@ extension PrettyACPConsole {
     /// stories focus the worker's one request form; otherwise `stories` names what the parent
     /// routes (the wall tile's request, the coordinator's waiting requests), or nothing.
     init(worker: WorkerPresentation, session: NativeSession, reply: ReplyContext? = nil,
+         linkedRequest: RequestPresentation? = nil, openLinkedRequest: (() -> Void)? = nil,
          density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil,
          requestAccessory: WorkerActionAccessory? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
                   entries: worker.console.transcript, session: session,
-                  request: reply == nil ? nil : worker.request, reply: reply, density: density, inset: inset,
+                  request: reply == nil ? nil : worker.request, reply: reply,
+                  linkedRequest: linkedRequest, openLinkedRequest: openLinkedRequest, density: density, inset: inset,
                   // The open call's approval anchor holds whoever answers: the developer's request,
                   // or the one the worker's owner answers. Only the form and the actions differ.
                   choiceRequestPending: !(worker.anchoringRequest?.choices.isEmpty ?? true),
@@ -879,10 +891,13 @@ struct PrettyRequestEvidence: View {
 /// out when it matches `choices`.
 struct PrettyRequestForm: View {
     let request: RequestPresentation
-    let context: ReplyContext
+    /// Nil on a surface that shows the request without answering it: the linked block.
+    let context: ReplyContext?
     /// `.regular` on the focused worker; `.pip` in the attention stack.
     var density: PrettyDensity = .regular
     var planDecision: PrettyPlanDecision? = nil
+    /// The linked block's Open request action: the exact request, where it is answered.
+    var open: (() -> Void)? = nil
 
     @State private var keyboardChoiceID: String?
     /// Page Up and Page Down can read a single choice taller than the list.
@@ -891,6 +906,14 @@ struct PrettyRequestForm: View {
     private var isRegular: Bool { density == .regular }
 
     var body: some View {
+        if let context {
+            answering(context)
+        } else {
+            linkedBlock
+        }
+    }
+
+    private func answering(_ context: ReplyContext) -> some View {
         let metrics = PrettyMetrics(density)
         let draft = context.draft(request.id)
         let isSending = context.sending.contains(request.id)
@@ -903,7 +926,7 @@ struct PrettyRequestForm: View {
         let approval = !request.choices.isEmpty
         let layout = PrettyRequestLayout(density)
 
-        VStack(alignment: .leading, spacing: isRegular ? 8 : 5) {
+        return VStack(alignment: .leading, spacing: isRegular ? 8 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: approval ? "\(request.workerName) needs your approval" : "\(request.workerName) asks")
                     .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
@@ -911,14 +934,15 @@ struct PrettyRequestForm: View {
                     .help("Request \(request.id)")
             }
             requestEvidence(supplied: context.detail?(request, isRegular ? .regular : .compact), metrics: metrics, layout: layout)
-            if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
+            if let reason = stateLine(context: context, isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(reason.help).accessibilityValue(reason.help)
             }
             if approval {
-                choices(blocked: blocked, isFocused: isFocused, unavailable: unavailable, metrics: metrics, layout: layout)
+                choices(context: context, blocked: blocked, isFocused: isFocused, unavailable: unavailable,
+                        metrics: metrics, layout: layout)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Reply to \(request.workerName)", text: draft, axis: .vertical)
@@ -962,7 +986,7 @@ struct PrettyRequestForm: View {
     /// What the request is about, above the answers. A card its owning feature supplies in the
     /// reply context's detail slot takes the place of the text, in the same bounded region. With
     /// no supplied card a write approval draws its own call, and any other request its text.
-    @ViewBuilder private func requestEvidence(supplied: AnyView?, metrics: PrettyMetrics,
+    @ViewBuilder private func requestEvidence(supplied: AnyView? = nil, metrics: PrettyMetrics,
                                               layout: PrettyRequestLayout) -> some View {
         if let supplied {
             PrettyRequestEvidence(card: supplied, namesCall: request.toolCall != nil, text: "",
@@ -979,8 +1003,49 @@ struct PrettyRequestForm: View {
         }
     }
 
+    /// The request on a surface that does not answer it: who asks and the request ID, the call or
+    /// the text, the offered choices as plain text in the service's order, and Open request. It
+    /// holds no draft, focus target or send action.
+    private var linkedBlock: some View {
+        let metrics = PrettyMetrics(density)
+        let layout = PrettyRequestLayout(density)
+        let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
+        return VStack(alignment: .leading, spacing: isRegular ? 8 : 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: request.choices.isEmpty ? "\(request.workerName) asks"
+                                                       : "\(request.workerName) needs your approval")
+                    .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                IDChip(id: request.id, size: metrics.tagSize + 0.5)
+                    .help("Request \(request.id)")
+            }
+            requestEvidence(metrics: metrics, layout: layout)
+            if !request.choices.isEmpty {
+                PrettyBoundedScroll(maxHeight: layout.choicesHeight, minHeight: layout.choicesFloor) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(request.choices) { choice in
+                            Text(verbatim: Self.answerLabel(for: choice, in: request)).font(metrics.body)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if let open {
+                Button("Open request", action: open)
+                    .buttonStyle(PrettyFormButtonStyle(metrics: metrics))
+                    .help("Open request \(request.shortID) where it is answered")
+            }
+        }
+        .padding(.horizontal, isRegular ? 12 : 8).padding(.vertical, isRegular ? 10 : 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.well, in: shape)
+        .overlay { shape.strokeBorder(Palette.attention.opacity(0.45), lineWidth: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Request \(request.shortID)")
+    }
+
     /// Why input is disabled or held, in one line. Nil when the form can take input.
-    private func stateLine(isSending: Bool, unavailable: String?, held: String?) -> (text: String, help: String)? {
+    private func stateLine(context: ReplyContext, isSending: Bool, unavailable: String?, held: String?) -> (text: String, help: String)? {
         if let unavailable { return ("Reply unavailable until \(request.host) reconnects.", unavailable) }
         if !context.isOnline { return ("The local service is offline. Your draft is kept.", "The local service is offline") }
         if isSending { return ("Sending your reply.", "Sending your reply") }
@@ -994,7 +1059,7 @@ struct PrettyRequestForm: View {
     /// The order, the primary button and the ID sent come from the service's own choices. Only
     /// the label shown is the mapped one (`RequestPresentation.answerChoices`).
     @ViewBuilder
-    private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
+    private func choices(context: ReplyContext, blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
                          layout: PrettyRequestLayout) -> some View {
         let offered = Self.presentationOrder(request.choices)
         let primary = Self.primaryChoice(in: request.choices)
@@ -1120,7 +1185,7 @@ struct PrettyRequestForm: View {
     }
 
     private func sendChoice(_ choice: QuestionChoice, blocked: Bool) {
-        guard !blocked else { return }
+        guard !blocked, let context else { return }
         context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
         context.send(request)
     }
