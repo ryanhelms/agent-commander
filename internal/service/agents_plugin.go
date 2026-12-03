@@ -247,7 +247,7 @@ func (s *service) registerAgentRoutes(mux *routeMux, operations *operationRoutes
 	} {
 		handler := s.handle(r.op)
 		if pattern == "POST /v1/runs" {
-			handler = s.bindingTools(s.hooked(hookRunStart, 1<<20, s.runStartHookSubject, handler))
+			handler = validatedRunStart(s.bindingTools(s.hooked(hookRunStart, 1<<20, s.runStartHookSubject, handler)))
 		}
 		mux.handle(pattern, r.auth, handler)
 	}

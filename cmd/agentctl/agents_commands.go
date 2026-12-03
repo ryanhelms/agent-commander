@@ -48,6 +48,11 @@ var runCommand = command{
   agentctl run [--open] [--client ID] --cwd TASK
                                          Start in the calling directory`,
 	call: func(args []string) (apiCall, error) {
+		for _, arg := range args {
+			if !utf8.ValidString(arg) {
+				return apiCall{}, errInvalidArgs
+			}
+		}
 		args, destination := cockpitLaunchArgs(args)
 		client := "claude"
 		runArgs := args[1:]
@@ -67,6 +72,9 @@ var runCommand = command{
 		dir, err := filepath.Abs(directory)
 		if err != nil {
 			return apiCall{}, err
+		}
+		if !utf8.ValidString(dir) {
+			return apiCall{}, errors.New("project path is not valid UTF-8")
 		}
 		info, err := os.Stat(dir)
 		if err != nil {

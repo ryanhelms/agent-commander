@@ -3,9 +3,11 @@ package service
 import (
 	"agentcommander.network/hostkit"
 
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -245,9 +247,55 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 	return read(r), nil
 }
 
+// validateRunStartInput checks the original JSON before typed decoding can
+// replace Unicode or collapse aliases. Unknown fields retain their legacy
+// meaning, but invalid Unicode and duplicate names anywhere are refused.
+func validateRunStartInput(raw []byte) error {
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return bad("invalid run input")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return bad("invalid run input")
+	}
+	for _, name := range []string{"project", "path", "task", "client", "project_id", "worker_limit", "title", "test_command", "idempotency_key"} {
+		count := 0
+		for key := range fields {
+			if strings.EqualFold(key, name) {
+				count++
+			}
+		}
+		if count > 1 {
+			return bad("invalid run input")
+		}
+	}
+	return nil
+}
+
+// validatedRunStart runs after route admission and before tool synchronization
+// and hooks, then passes the exact original bytes to both hooks and handler.
+func validatedRunStart(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			respondError(w, bad("request exceeds size limit or could not be read"))
+			return
+		}
+		if err := validateRunStartInput(raw); err != nil {
+			respondError(w, err)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		next(w, r)
+	}
+}
+
 // runStartHookSubject is what a run.start hook sees: the project, the
 // harness and the task.
 func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject, bool) {
+	if validateRunStartInput(body) != nil {
+		return HookSubject{}, false
+	}
 	var in struct {
 		Path, Task, Client string
 		ProjectID          string `json:"project_id,omitempty"`
@@ -255,12 +303,21 @@ func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject
 	if json.Unmarshal(body, &in) != nil {
 		return HookSubject{}, false
 	}
-	if in.Path == "" && in.ProjectID != "" {
+	if in.ProjectID != "" {
 		s.mu.Lock()
 		if project := s.projectByID(in.ProjectID); project != nil {
-			in.Path = project.Path
+			if !utf8.ValidString(project.Path) {
+				s.mu.Unlock()
+				return HookSubject{}, false
+			}
+			if in.Path == "" {
+				in.Path = project.Path
+			}
 		}
 		s.mu.Unlock()
+	}
+	if !utf8.ValidString(in.Path) {
+		return HookSubject{}, false
 	}
 	if in.Client == "" {
 		in.Client = "claude"
@@ -269,6 +326,10 @@ func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject
 }
 
 func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
+	raw, _ := req.Context().Value(bodyKey{}).([]byte)
+	if err := validateRunStartInput(raw); err != nil {
+		return outcome{}, err
+	}
 	var in struct {
 		Project, Path, Task, Client string
 		ProjectID                   string   `json:"project_id,omitempty"`
@@ -285,9 +346,15 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 		if selected == nil {
 			return outcome{}, missing("project")
 		}
+		if !utf8.ValidString(selected.Path) {
+			return outcome{}, bad("project path is not valid UTF-8")
+		}
 		if in.Path == "" {
 			in.Path = selected.Path
 		}
+	}
+	if !utf8.ValidString(in.Path) {
+		return outcome{}, bad("project path is not valid UTF-8")
 	}
 	if strings.TrimSpace(in.Task) == "" || !filepath.IsAbs(in.Path) {
 		return outcome{}, bad("task and absolute project path are required")
@@ -322,6 +389,9 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 	prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{client: in.Client, path: in.Path})
 	if err != nil {
 		return outcome{}, err
+	}
+	if !utf8.ValidString(prepared.projectPath) {
+		return outcome{}, bad("resolved project path is not valid UTF-8")
 	}
 	if selected != nil && prepared.projectPath != selected.Path {
 		return outcome{}, conflict("directory does not match the selected project")
