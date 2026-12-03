@@ -82,29 +82,23 @@ func TestLocalRunnerPrefersInstalledACPAndHonorsRollback(t *testing.T) {
 func TestPromptAndCredentialsStayOutOfArgv(t *testing.T) {
 	dir := t.TempDir()
 	spec := service.LaunchSpec{ID: "worker", RunID: "run", Role: "worker", Path: dir, Token: "private-binding", Task: "A $value\n\n with quotes \" here"}
-	j := job{Worker: spec, Socket: "/tmp/example.sock", Executable: "/bin/echo", Claude: "/bin/cat", Label: "test"}
+	j := job{Worker: spec, Socket: "/tmp/example.sock", Executable: "/bin/echo", Claude: captureAgentExecutable(t), Label: "test"}
 	cmd, err := agentCommand(context.Background(), j, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := slices.Index(cmd.Args, "--model"); at < 0 || at+1 >= len(cmd.Args) || cmd.Args[at+1] != "opus" {
+	t.Cleanup(func() { _ = cmd.Close() })
+	if at := slices.Index(cmd.Arguments(), "--model"); at < 0 || at+1 >= len(cmd.Arguments()) || cmd.Arguments()[at+1] != "opus" {
 		t.Fatal("legacy Claude command did not select Opus")
 	}
-	for _, arg := range cmd.Args {
+	for _, arg := range cmd.Arguments() {
 		if strings.Contains(arg, spec.Token) || strings.Contains(arg, spec.Task) {
 			t.Fatal("sensitive argument or prompt appeared in argv")
 		}
 	}
-	info, err := os.Stat(filepath.Join(dir, "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("MCP file mode = %o", info.Mode().Perm())
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
+	raw := readAgentConfigFromChild(t, cmd, dir)
+	if _, err := os.Stat(filepath.Join(dir, "mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf("MCP config exists on disk: %v", err)
 	}
 	var conf mcpConfig
 	if err = json.Unmarshal(raw, &conf); err != nil {
@@ -157,8 +151,9 @@ func TestCoordinatorPolicySendsProseBeforeBlocking(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			at := slices.Index(cmd.Args, "--append-system-prompt")
-			if at < 0 || strings.Contains(cmd.Args[at+1], instruction) != tc.want {
+			t.Cleanup(func() { _ = cmd.Close() })
+			at := slices.Index(cmd.Arguments(), "--append-system-prompt")
+			if at < 0 || strings.Contains(cmd.Arguments()[at+1], instruction) != tc.want {
 				t.Fatalf("unexpected legacy early reply policy for %s", tc.name)
 			}
 			config, err := planningConfig(j)

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentcommander/internal/argumentdigest"
 	"agentcommander/internal/worktrees"
 )
 
@@ -385,6 +386,167 @@ func (s *service) delegate(req *http.Request, actor string) (outcome, error) {
 	}
 	s.remember(key, intent, w.ID)
 	return outcome{body: w, code: 201, mutated: true, after: func() { s.launch(spec) }}, nil
+}
+
+// protectedAuthorizationHeaderValid refuses ambiguous or noncanonical
+// programmatic header maps. Go's HTTP server canonicalizes field names on
+// the wire, but an in-process caller can construct http.Header directly.
+func protectedAuthorizationHeaderValid(headers http.Header) bool {
+	for name, values := range headers {
+		if !strings.EqualFold(name, "Authorization") {
+			continue
+		}
+		if name != "Authorization" || len(values) != 1 || strings.Contains(values[0], ",") {
+			return false
+		}
+	}
+	return true
+}
+
+type protectedDelegationAuthKey struct{}
+
+// Keep only a fingerprint of the credential in the request context. This
+// binds the preflight identity to dispatch; it does not grant authority.
+type protectedDelegationAuth struct {
+	actor             string
+	credentialPresent bool
+	credentialDigest  string
+}
+
+// The caller must first validate the header's canonical name and value count.
+func protectedDelegationAuthFor(headers http.Header, actor string) protectedDelegationAuth {
+	auth := protectedDelegationAuth{actor: actor}
+	if values, present := headers["Authorization"]; present {
+		auth.credentialPresent = true
+		auth.credentialDigest = digest(values[0])
+	}
+	return auth
+}
+
+// protectedDelegateHandler checks worker run scope before reading a request
+// body. Dispatch authenticates and checks the relationship again after the
+// bounded read; the service lock is never held while reading client input.
+func (s *service) protectedDelegateHandler() http.HandlerFunc {
+	next := s.handleJSON(func(req *http.Request, actor string) (outcome, error) {
+		if !protectedAuthorizationHeaderValid(req.Header) {
+			return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+		}
+		preflight, ok := req.Context().Value(protectedDelegationAuthKey{}).(protectedDelegationAuth)
+		if !ok || preflight != protectedDelegationAuthFor(req.Header, actor) {
+			return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+		}
+		return s.protectedDelegate(req, actor)
+	})
+	return func(w http.ResponseWriter, req *http.Request) {
+		if !protectedAuthorizationHeaderValid(req.Header) {
+			respondError(w, &apiError{http.StatusUnauthorized, "invalid worker credential"})
+			return
+		}
+		s.mu.Lock()
+		actor, err := s.requestActor(req)
+		var preflight protectedDelegationAuth
+		if err == nil && actor != "" {
+			actorRun, _ := s.worker(actor)
+			if actorRun == nil || actorRun.ID != req.PathValue("run") {
+				err = denied()
+			}
+		}
+		if err == nil {
+			preflight = protectedDelegationAuthFor(req.Header, actor)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		next(w, req.WithContext(context.WithValue(req.Context(), protectedDelegationAuthKey{}, preflight)))
+	}
+}
+
+// protectedDelegate refuses this versioned operation until protected execution
+// has verified authority, placement and worker isolation. It deliberately does
+// not look up receipts, mutate state, launch a worker or invoke v1 delegation.
+func (s *service) protectedDelegate(req *http.Request, actor string) (outcome, error) {
+	// Recheck at dispatch as well as before body I/O. Never reinterpret an
+	// ambiguous or noncanonical credential header as an owner request.
+	if !protectedAuthorizationHeaderValid(req.Header) {
+		return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+	}
+	var r *Run
+	if actor != "" {
+		// Avoid looking up or revealing the existence of another run.
+		r, _ = s.worker(actor)
+		if r == nil || r.ID != req.PathValue("run") {
+			return outcome{}, denied()
+		}
+	} else {
+		r = s.run(req.PathValue("run"))
+		if r == nil {
+			return outcome{}, missing("run")
+		}
+	}
+	raw, _ := req.Context().Value(bodyKey{}).([]byte)
+	// ValidateNetworkObject rejects malformed Unicode and duplicate decoded
+	// keys. The bounded route reads at most 1 MiB; accepted fields below are
+	// all strings, so there is no nested value or large object-key set.
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return outcome{}, bad("expected a valid protected delegation object")
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return outcome{}, bad("expected a valid protected delegation object")
+	}
+	allowed := map[string]bool{"name": true, "task": true, "parent_id": true, "client": true, "host": true, "kind": true, "idempotency_key": true}
+	values := make(map[string]string, len(members))
+	for key, value := range members {
+		if !allowed[key] || len(value) == 0 || value[0] != '"' {
+			return outcome{}, bad("invalid protected delegation field")
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return outcome{}, bad("invalid protected delegation field")
+		}
+		values[key] = text
+	}
+	if strings.TrimSpace(values["name"]) == "" || strings.TrimSpace(values["task"]) == "" {
+		return outcome{}, bad("worker name and task are required")
+	}
+	kind := values["kind"]
+	if kind != "" && kind != "research" && kind != "review" && kind != "coding" {
+		return outcome{}, bad("worker kind must be research, review, or coding")
+	}
+	headerValues := req.Header.Values("Idempotency-Key")
+	// A comma in this header is rejected, including a single value, because
+	// an intermediary may have combined multiple instances with commas. The
+	// JSON body value remains opaque and can contain commas.
+	if len(headerValues) > 1 || len(headerValues) == 1 && strings.Contains(headerValues[0], ",") {
+		return outcome{}, bad("ambiguous idempotency key header")
+	}
+	headerKey, bodyKey := req.Header.Get("Idempotency-Key"), values["idempotency_key"]
+	if headerKey != "" && bodyKey != "" && headerKey != bodyKey {
+		return outcome{}, bad("conflicting idempotency keys")
+	}
+	if headerKey == "" {
+		headerKey = bodyKey
+	}
+	if len(headerKey) > 256 {
+		return outcome{}, bad("Idempotency-Key exceeds 256 bytes")
+	}
+	parentID := values["parent_id"]
+	if parentID == "" {
+		parentID = actor
+		if actor == "" {
+			parentID = r.CoordinatorID
+		}
+	}
+	parentRun, parent := s.worker(parentID)
+	if parent == nil || parentRun != r || (actor != "" && actor != parent.ID) {
+		return outcome{}, denied()
+	}
+	if r.Status != "running" || parent.State == "stopping" || ended(parent.State) {
+		return outcome{}, conflict("run or assigning parent is no longer active")
+	}
+	return outcome{}, &apiError{http.StatusServiceUnavailable, "protected execution is unavailable"}
 }
 
 func (s *service) output(req *http.Request, actor string) (outcome, error) {

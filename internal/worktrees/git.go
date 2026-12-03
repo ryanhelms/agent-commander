@@ -43,18 +43,24 @@ func git(ctx context.Context, cwd string, args ...string) (string, error) {
 	return value, nil
 }
 
+type gitRunner func(context.Context, string, ...string) (string, error)
+
 // Source captures the branch and commit in the coordinator's checkout.
 // Uncommitted contents are left in that checkout.
 func Source(ctx context.Context, directory string) (Checkout, error) {
-	root, err := git(ctx, directory, "rev-parse", "--show-toplevel")
+	return sourceWithRunner(ctx, directory, git)
+}
+
+func sourceWithRunner(ctx context.Context, directory string, run gitRunner) (Checkout, error) {
+	root, err := run(ctx, directory, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return Checkout{}, err
 	}
-	head, err := git(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+	head, err := run(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return Checkout{}, err
 	}
-	branch, _ := git(ctx, root, "symbolic-ref", "--quiet", "HEAD")
+	branch, _ := run(ctx, root, "symbolic-ref", "--quiet", "HEAD")
 	if !strings.HasPrefix(branch, "refs/heads/") {
 		branch = ""
 	}
@@ -132,11 +138,15 @@ func (g Git) Plan(ctx context.Context, source Checkout, id string) (Checkout, er
 // VerifyRevision confirms that the worker handed off a committed revision from
 // its assigned branch, descending from the recorded base.
 func VerifyRevision(ctx context.Context, assignment Checkout, revision string) error {
-	current, err := Source(ctx, assignment.Path)
+	return verifyRevisionWithRunner(ctx, assignment, revision, git)
+}
+
+func verifyRevisionWithRunner(ctx context.Context, assignment Checkout, revision string, run gitRunner) error {
+	current, err := sourceWithRunner(ctx, assignment.Path, run)
 	if err != nil || current.Branch != assignment.Branch || current.Base != revision {
 		return errors.New("handoff revision must be the assigned worktree branch's current commit")
 	}
-	if _, err := git(ctx, assignment.Path, "merge-base", "--is-ancestor", assignment.Base, revision); err != nil {
+	if _, err := run(ctx, assignment.Path, "merge-base", "--is-ancestor", assignment.Base, revision); err != nil {
 		return errors.New("handoff revision does not descend from the assignment's recorded base")
 	}
 	return nil
@@ -144,8 +154,12 @@ func VerifyRevision(ctx context.Context, assignment Checkout, revision string) e
 
 // Commit records explicitly selected files on the assigned worker branch.
 func Commit(ctx context.Context, assignment Checkout, message string, files []string) (string, error) {
-	current, err := Source(ctx, assignment.Path)
-	if err != nil || VerifyRevision(ctx, assignment, current.Base) != nil {
+	return commitWithRunner(ctx, assignment, message, files, git)
+}
+
+func commitWithRunner(ctx context.Context, assignment Checkout, message string, files []string, run gitRunner) (string, error) {
+	current, err := sourceWithRunner(ctx, assignment.Path, run)
+	if err != nil || verifyRevisionWithRunner(ctx, assignment, current.Base, run) != nil {
 		return "", errors.New("coding worktree is no longer on its assigned branch")
 	}
 	if len(files) == 0 || strings.TrimSpace(message) == "" {
@@ -157,16 +171,16 @@ func Commit(ctx context.Context, assignment Checkout, message string, files []st
 			return "", errors.New("commit paths must name files within the coding worktree")
 		}
 	}
-	if _, err := git(ctx, assignment.Path, append([]string{"--literal-pathspecs", "add", "--"}, files...)...); err != nil {
+	if _, err := run(ctx, assignment.Path, append([]string{"--literal-pathspecs", "add", "--"}, files...)...); err != nil {
 		return "", err
 	}
-	staged, err := git(ctx, assignment.Path, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--"}, files...)...)
+	staged, err := run(ctx, assignment.Path, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--"}, files...)...)
 	if err != nil || staged == "" {
 		return current.Base, err
 	}
-	if _, err := git(ctx, assignment.Path, append([]string{"--literal-pathspecs", "commit", "--no-gpg-sign", "--only", "-m", message, "--"}, files...)...); err != nil {
+	if _, err := run(ctx, assignment.Path, append([]string{"--literal-pathspecs", "commit", "--no-gpg-sign", "--only", "-m", message, "--"}, files...)...); err != nil {
 		return "", err
 	}
-	next, err := Source(ctx, assignment.Path)
+	next, err := sourceWithRunner(ctx, assignment.Path, run)
 	return next.Base, err
 }
