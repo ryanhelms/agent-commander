@@ -141,8 +141,11 @@ descriptor remains unbound here; the protected service route must be joined
 to its actual handler and admission separately. The schemas overaccept some
 inputs: the runtime also rejects names and tasks that are blank after Unicode
 whitespace trimming, idempotency keys over 256 UTF-8 bytes, and run IDs that
-are not valid local API path segments. These checks and the remaining input
-and binding gaps are not a complete machine-checkable parity contract. The
+are not valid local API path segments. The protected delegation adapter also
+requires the complete run path to be the canonical Segment encoding before
+dispatch, so a query or extra path cannot target the legacy worker route. These
+checks and the remaining input and binding gaps are not a complete
+machine-checkable parity contract. The
 protected adapters also reject a request before dispatch when its final JSON
 body exceeds 1 MiB; this limit includes the parent and JSON escaping. Each
 request uses a fresh HTTP/1 local connection,
