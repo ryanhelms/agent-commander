@@ -22,17 +22,22 @@ final class NeedsYouWindowSession: WindowSession {
         elicitationStore = store
     }
 
-    /// Both worker menus use the same command and the same independent popover anchor.
-    func elicitationAccessory(for worker: WorkerPresentation, copy: @escaping (String) -> Void) -> WorkerActionAccessory? {
+    /// The same command in either worker menu reveals the worker's inline request area.
+    func elicitationAccessory(for worker: WorkerPresentation, isOnline: Bool, copy: @escaping (String) -> Void,
+                              reveal: @escaping () -> Void) -> WorkerActionAccessory? {
         guard !worker.isCoordinator, let session = worker.session, let store = elicitationStore else { return nil }
         let id = worker.id
         let model = store.elicitations
-        let controls = ElicitationPanel.Controls(
+        let open = {
+            reveal()
+            self.presentElicitations(of: id)
+        }
+        let panel = ElicitationAccess.Panel(
             isPresented: Binding(
                 get: { self.elicitationWorkerID == id },
                 set: { shown in
-                    if shown { self.inspectElicitations(of: id) }
-                    else if self.elicitationWorkerID == id { self.inspectElicitations(of: nil) }
+                    if shown { open() }
+                    else if self.elicitationWorkerID == id { self.dismissElicitationPanel() }
                 }),
             inspection: model.inspection.flatMap { $0.workerID == id ? $0 : nil },
             refresh: { model.refresh() },
@@ -40,38 +45,43 @@ final class NeedsYouWindowSession: WindowSession {
             reply: { requestID, action in model.reply(id, elicitationID: requestID, action: action) },
             open: { requestID in model.open(id, elicitationID: requestID) },
             copy: copy)
+        let access = ElicitationAccess(
+            workerID: id, workerName: worker.name, client: worker.client, session: session,
+            open: open, panel: panel,
+            unavailable: ElicitationAccess.unavailableReason(
+                isOnline: isOnline, isDisconnected: worker.isDisconnected,
+                agentAllowsControl: SystemPlugins.providerAllowsControl(for: worker)))
         return WorkerActionAccessory(
             title: "Input requests…",
             symbol: "list.bullet.rectangle",
             accessibilityLabel: "Structured input requests from the agent of \(worker.name)",
-            open: { self.presentElicitations(of: id) },
-            presentation: AnyView(Color.clear.popover(isPresented: controls.isPresented, arrowEdge: .bottom) {
-                ElicitationPanel(workerName: worker.name, client: worker.client, session: session, panel: controls)
-            }))
+            open: open,
+            inlineContent: { inset in
+                guard let panel = ElicitationRequestArea.shown(access) else { return nil }
+                return AnyView(ElicitationRequestArea(access: access, panel: panel, inset: inset))
+            })
     }
 
-    /// A panel or pending launch from the previous run must stop reading out of view.
-    func dismissElicitationPanel() {
+    /// A panel or pending launch must stop reading when its worker leaves focus.
+    func dismissElicitationPanel(unlessFocused workerID: String? = nil) {
+        guard let showing = elicitationWorkerID, ElicitationAccess.keptOpen(showing, focused: workerID) == nil else { return }
         elicitationLaunch?.cancel()
         elicitationLaunch = nil
-        inspectElicitations(of: nil)
+        elicitationWorkerID = nil
+        elicitationStore?.elicitations.inspect(nil, scope: nil)
     }
 
     private func presentElicitations(of workerID: String) {
-        elicitationLaunch?.cancel()
-        elicitationLaunch = Task { [weak self] in
-            // Give either menu time to dismiss before presenting from the neighboring anchor.
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.elicitationLaunch = nil
-            self?.inspectElicitations(of: workerID)
-        }
-    }
-
-    private func inspectElicitations(of workerID: String?) {
-        guard workerID != elicitationWorkerID, let store = elicitationStore else { return }
+        guard workerID != elicitationWorkerID else { return }
+        dismissElicitationPanel()
         elicitationWorkerID = workerID
-        store.elicitations.inspect(workerID, scope: workerID.flatMap { store.elicitationScope($0) })
+        elicitationLaunch = Task { [weak self] in
+            // Give either worker menu time to dismiss before beginning the read.
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard let self, !Task.isCancelled, let store = self.elicitationStore else { return }
+            self.elicitationLaunch = nil
+            store.elicitations.inspect(workerID, scope: store.elicitationScope(workerID))
+        }
     }
 
     /// Opens a request in Needs you from a link. Nothing is checked here: the page reads the

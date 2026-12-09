@@ -626,11 +626,13 @@ extension CockpitPresentationState {
         actions.elicitations?(pageSessions)
     }
 
-    func workerActionAccessory(for worker: WorkerPresentation, copy: @escaping (String) -> Void) -> WorkerActionAccessory? {
-        pageSessions.needsYouSession?.elicitationAccessory(for: worker, copy: copy)
+    func workerActionAccessory(for worker: WorkerPresentation, isOnline: Bool = true,
+                               copy: @escaping (String) -> Void,
+                               reveal: @escaping () -> Void = {}) -> WorkerActionAccessory? {
+        pageSessions.needsYouSession?.elicitationAccessory(for: worker, isOnline: isOnline, copy: copy, reveal: reveal)
     }
 
-    func dismissWorkerActionAccessory() {
-        pageSessions.needsYouSession?.dismissElicitationPanel()
+    func dismissWorkerActionAccessory(unlessFocused workerID: String? = nil) {
+        pageSessions.needsYouSession?.dismissElicitationPanel(unlessFocused: workerID)
     }
 }

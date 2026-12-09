@@ -396,6 +396,29 @@ import Testing
         #expect(try line(#""duration_ms":10,"is_error":true"#)?.sentence.plain == "Stopped")
     }
 
+    @Test func aRetainedStopUsesOnlyTheExactLatestOrderedTurnEnd() {
+        let cancelled = ToolDetailSummary(key: "cancelled", kind: "turn_end", sequence: 16, stopReason: "cancelled")
+        let older = ToolDetailSummary(key: "older", kind: "turn_end", sequence: 9, stopReason: "refusal")
+        let unrelated = ToolDetailSummary(key: "job", kind: "job", sequence: 22, stopReason: "refusal")
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, older, unrelated])?.id == cancelled.key)
+        #expect(PrettyTurnEnd.latestRetainedStop([unrelated]) == nil)
+
+        var newer = ToolDetailSummary(key: "newer", kind: "turn_end", sequence: 19, stopReason: "end_turn")
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, newer]) == nil)
+        newer.stopReason = "unknown"
+        newer.isError = true
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, newer]) == nil)
+        newer.stopReason = nil
+        newer.isError = nil
+        newer.durationMS = 1000
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, newer]) == nil)
+        newer.sequence = nil
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, newer]) == nil)
+        newer.sequence = cancelled.sequence
+        newer.stopReason = "refusal"
+        #expect(PrettyTurnEnd.latestRetainedStop([cancelled, newer]) == nil)
+    }
+
     @Test func aRecordIsLeftOutWhenItsPlaceIsNotKnown() throws {
         var wire = Wire()
         wire.user("Go.")                                           // w:1

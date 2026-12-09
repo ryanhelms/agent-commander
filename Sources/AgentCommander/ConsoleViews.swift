@@ -73,6 +73,9 @@ struct ConsoleViewInput {
     var showsRecent = false
     /// What the surface knows about the turn in progress. Nil draws no spinner and no last line.
     var live: PrettyLive? = nil
+    /// True only for a stopped, bound ACP worker. Its complete console may recover one retained
+    /// stop reason when no transcript is available.
+    var stoppedACP = false
     /// The console is a coordinator's: its report is the run's result.
     var reportsAsCoordinator = false
     /// The jobs this console's calls started.

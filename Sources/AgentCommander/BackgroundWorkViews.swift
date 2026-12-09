@@ -299,6 +299,17 @@ struct BackgroundStack: View {
                     SecretText(text: result, hidden: job.hiddenResult, count: job.hiddenCount, metrics: metrics)
                 }
                 origin(job, "from this console's records, by tool call ID")
+            case .acpChild, .childPermission:
+                // The state word and where it was read from. The child's ID is opaque and is not
+                // shown; nothing of the child's own is held to show.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    StatusLamp(word: job.state.isEmpty ? "not reported" : job.state, size: metrics.detailSize)
+                    let words = job.kind == .acpChild ? "from this console's provider updates, by child session"
+                        : "from this console's provider updates, by event"
+                    Text(verbatim: access.isConnected ? words : "last sent " + words)
+                        .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                }
+                .accessibilityElement(children: .combine)
             case .question:
                 EmptyView()
             }

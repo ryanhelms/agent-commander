@@ -16,6 +16,7 @@ import SwiftUI
 //              ResultTruncationBanner   a result the service cut short
 //              ResultShortenedTag       "Shortened", beside one value the service shortened
 //              ResultImageRow           an image result's thumbnails, from `ResultImages`
+//              ResultAudioRow           playback controls for retained WAV parts
 //              SecretValue              "Hidden, N characters" with Reveal
 //              SecretText               prose with its secret-looking values hidden, with Reveal
 //              ResultDisclosure         a quiet nested disclosure ("3 more fields, 1 empty")
@@ -50,8 +51,9 @@ struct ActivityResultSource: Equatable {
     var fields: [String: AGUIValue]? = nil
     /// `callText` is the stored record's full input.
     var callIsStored = false
-    /// The PNG images of the stored record's result, when it is exactly an image result.
+    /// The raster images when the stored record holds an image result.
     var images: ResultImages? = nil
+    var audio: ResultAudio? = nil
     /// The typed diff blocks of the stored record's tool content (`ResultChanges.swift`).
     var changes: ResultChanges? = nil
     /// The plugin tool a `commander_call_tool` call named in its `id`. Nil for any other call. A
@@ -73,6 +75,7 @@ struct ActivityResultSource: Equatable {
         case .tool(let name, let detail, let result):
             self.name = name
             images = record?.resultImages
+            audio = record?.resultAudio
             changes = record?.resultChanges
             callText = record?.input.flatMap { $0.isEmpty ? nil : $0 } ?? detail
             resultText = record?.result.flatMap { $0.isEmpty ? nil : $0 } ?? result?.output
@@ -98,7 +101,8 @@ struct ActivityResultSource: Equatable {
             let stored = entry.toolCallID == nil ? nil : (record?.name ?? summary?.name)
             name = stored ?? ""
             callText = entry.toolCallID == nil ? nil : record?.input.flatMap { $0.isEmpty ? nil : $0 }
-            // Only a result that names its call by exact ID takes that call's stored diff.
+            // Only a result that names its call by exact ID takes that call's stored parts.
+            audio = entry.toolCallID == nil ? nil : record?.resultAudio
             changes = entry.toolCallID == nil ? nil : record?.resultChanges
             callCut = StoredCut(record: record, field: "input", isStored: callText != nil)
             resultText = result.output
@@ -405,9 +409,10 @@ private struct ResultWellLineVoice: ViewModifier {
     }
 }
 
-/// The images of an image result: one thumbnail per distinct PNG over its media type, then the
-/// fallback sentence when a part's bytes were not kept. Each thumbnail is decoded on this Mac
-/// from the bytes in the record, reduced as it is read; nothing is fetched.
+/// The images of an image result: one thumbnail per distinct raster over its media type, then
+/// the fallback sentence, naming the stated type, for each part whose bytes were not kept. Each
+/// thumbnail is decoded on this Mac from the bytes in the record, reduced as it is read; a GIF
+/// shows its first frame, still. Nothing is fetched.
 struct ResultImageRow: View {
     let images: ResultImages
     let metrics: PrettyMetrics
@@ -417,47 +422,59 @@ struct ResultImageRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(images.images.enumerated()), id: \.offset) { _, data in
-                ResultImageThumbnail(data: data, metrics: metrics)
+            ForEach(Array(images.images.enumerated()), id: \.offset) { _, image in
+                ResultImageThumbnail(image: image, metrics: metrics)
             }
-            if images.unkept > 0 {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
-                    .accessibilityLabel(images.unkept == 1 ? ResultImages.unkeptSentence
-                                        : "\(images.unkept) images. " + ResultImages.unkeptSentence)
+            // One sentence per stated type, in the order first sent, with its count when several.
+            ForEach(Self.unkeptGroups(images.unkept), id: \.format) { group in
+                let sentence = ResultImages.unkeptSentence(group.format)
+                ResultEmptyState(sentence: sentence, metrics: metrics)
+                    .accessibilityLabel(group.count == 1 ? sentence : "\(group.count) images. " + sentence)
             }
         }
         .textSelection(.disabled)
     }
+
+    static func unkeptGroups(_ unkept: [ResultImages.Format]) -> [(format: ResultImages.Format, count: Int)] {
+        var groups: [(format: ResultImages.Format, count: Int)] = []
+        for format in unkept {
+            if let at = groups.firstIndex(where: { $0.format == format }) { groups[at].count += 1 }
+            else { groups.append((format, 1)) }
+        }
+        return groups
+    }
 }
 
-/// One thumbnail and its media type. Bytes no decoder reads fall back to the sentence.
+/// One thumbnail and its media type. Bytes the decoder does not read as that type fall back to
+/// the sentence.
 private struct ResultImageThumbnail: View {
-    let data: Data
+    let image: ResultImages.Image
     let metrics: PrettyMetrics
-    @State private var image: NSImage?
+    @State private var still: NSImage?
     @State private var decoded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let image {
+            if let still {
                 let shape = RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                Image(nsImage: image)
+                Image(nsImage: still)
                     .resizable().interpolation(.medium)
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: min(image.size.width, ResultImageRow.box.width),
-                           maxHeight: min(image.size.height, ResultImageRow.box.height), alignment: .leading)
+                    .frame(maxWidth: min(still.size.width, ResultImageRow.box.width),
+                           maxHeight: min(still.size.height, ResultImageRow.box.height), alignment: .leading)
                     .clipShape(shape)
                     .overlay { shape.strokeBorder(Palette.border, lineWidth: 1) }
-                    .accessibilityLabel("Thumbnail of the returned image")
-                Text(verbatim: ResultImages.mediaType)
+                    .accessibilityLabel(image.format == .gif ? "Thumbnail of the returned image, first frame"
+                                        : "Thumbnail of the returned image")
+                Text(verbatim: image.mediaType)
                     .font(.system(size: metrics.detailSize - 1)).foregroundStyle(.inkSecondary)
             } else if decoded {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
+                ResultEmptyState(sentence: ResultImages.unkeptSentence(image.format), metrics: metrics)
             }
         }
-        .task(id: data) {
+        .task(id: image.data) {
             // Twice the box, for a Retina display. The decoder never builds the full image.
-            image = SourceAttachment.thumbnail(of: data, maxPixel: Int(ResultImageRow.box.width) * 2)
+            still = ResultImages.preview(image, maxPixel: Int(ResultImageRow.box.width) * 2)
             decoded = true
         }
     }
@@ -724,6 +741,10 @@ struct ResultRecordTable: View {
     var limit = 12
     /// The strings the service shortened in `items`, as paths from the list.
     var shortened = ShortenedPaths.none
+    /// Only rosters supply an exact ID for the rows that can open a card.
+    var rowIDs: [String?]? = nil
+    var opened: String? = nil
+    var toggle: ((String) -> Void)? = nil
     @State private var showsAll = false
 
     static func columns(of items: [OrderedJSON]) -> [String] { ResultShape.columns(of: items) }
@@ -743,15 +764,11 @@ struct ResultRecordTable: View {
                     Rectangle().fill(Palette.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(keys, id: \.self) { key in
-                            if shortened.under(index).under(key).isHere, let text = item[key]?.string {
-                                // The cell's own value was shortened: the tag sits in the cell.
-                                VStack(alignment: .leading, spacing: 4) {
-                                    cell(key, .string(ShortenedPaths.unmarked(text)))
-                                    ResultShortenedTag(metrics: metrics)
-                                }
-                                .accessibilityElement(children: .combine)
+                            if key == keys.first, let toggle, let rowIDs, rowIDs.indices.contains(index),
+                               let id = rowIDs[index] {
+                                rowButton(id, item: item, key: key, index: index, toggle: toggle)
                             } else {
-                                cell(key, item[key])
+                                markedCell(key, item: item, index: index)
                             }
                         }
                     }
@@ -765,13 +782,46 @@ struct ResultRecordTable: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func cell(_ key: String, _ value: OrderedJSON?) -> some View {
+    private func rowButton(_ id: String, item: OrderedJSON, key: String, index: Int,
+                           toggle: @escaping (String) -> Void) -> some View {
+        let isOpen = opened == id
+        let name = RosterDrillDown.displayName(item, hidesSecrets: hidesSecrets)
+        return Button { toggle(id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                ActivityChevron(isExpanded: isOpen, size: metrics.detailSize)
+                markedCell(key, item: item, index: index)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ActivityRowButtonStyle())
+        .textSelection(.disabled)
+        .help(isOpen ? "Close the worker card for \(name)" : "Open the worker card for \(name)")
+        .accessibilityLabel("Worker \(name)")
+        .accessibilityValue(isOpen ? "Card open" : "Card closed")
+        .accessibilityHint("Shows this worker’s card under the table")
+    }
+
+    @ViewBuilder private func markedCell(_ key: String, item: OrderedJSON, index: Int) -> some View {
+        let value = item[key]
+        if shortened.under(index).under(key).isHere, value?.string != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                cell(key, value, isShortened: true)
+                ResultShortenedTag(metrics: metrics)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            cell(key, value)
+        }
+    }
+
+    @ViewBuilder private func cell(_ key: String, _ value: OrderedJSON?, isShortened: Bool = false) -> some View {
         let size = metrics.detailSize
-        if let value, !value.isEmpty, let text = value.scalarText {
-            if ResultField.statusKeys.contains(key.lowercased()) {
-                StatusLamp(word: text, size: size)
-            } else if hidesSecrets, SecretValues.looksSecret(key: key, value: value) {
+        if let value, !value.isEmpty, let raw = value.scalarText {
+            let text = isShortened ? ShortenedPaths.unmarked(raw) : raw
+            if hidesSecrets, SecretValues.looksSecret(key: key, value: value) {
                 Text(verbatim: SecretValues.hidden(text)).font(.system(size: size)).foregroundStyle(.inkSecondary)
+            } else if ResultField.statusKeys.contains(key.lowercased()) {
+                StatusLamp(word: text, size: size)
             } else {
                 Text(verbatim: CommanderCall.firstLine(text)).font(.system(size: size)).foregroundStyle(Palette.foreground)
                     .lineLimit(2).truncationMode(.tail)
@@ -779,6 +829,35 @@ struct ResultRecordTable: View {
             }
         } else {
             Text(value == nil || value?.isEmpty == true ? "none" : "…").font(.system(size: size)).foregroundStyle(.inkSecondary)
+        }
+    }
+}
+
+/// One read-only worker card beneath the roster that supplied its data.
+struct ResultRosterWorkers: View {
+    let workers: [OrderedJSON]
+    let metrics: PrettyMetrics
+    var hidesSecrets = false
+    var shortened = ShortenedPaths.none
+    @State private var opened: String?
+
+    var body: some View {
+        let ids = RosterDrillDown.rowIDs(workers, shortened: shortened)
+        VStack(alignment: .leading, spacing: 8) {
+            ResultRecordTable(items: workers, metrics: metrics, hidesSecrets: hidesSecrets,
+                              columns: RosterDrillDown.columns(workers), shortened: shortened,
+                              rowIDs: ids, opened: opened, toggle: { id in opened = opened == id ? nil : id })
+            if let opened, let index = RosterDrillDown.row(opened, in: workers, shortened: shortened) {
+                ResultFieldList(rows: RosterDrillDown.card(index, in: workers, shortened: shortened), metrics: metrics,
+                                hidesSecrets: hidesSecrets, labels: RosterDrillDown.labels)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Palette.hairline).frame(width: 1) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Worker card for \(RosterDrillDown.displayName(workers[index], hidesSecrets: hidesSecrets))")
+            }
+        }
+        .onChange(of: ids) { _, ids in
+            if let opened, !ids.contains(opened) { self.opened = nil }
         }
     }
 }
@@ -897,6 +976,8 @@ struct ActivityResultView: View {
     /// than `hidesSecrets`: the store's answer, which hides until the saved setting is read.
     var hidesChangeText: Bool? = nil
     var copy: (String) -> Void = { _ in }
+    /// Verified from the open Pretty console's own completed native tool record.
+    var answeredQuestions: [PrettyAnsweredQuestion]? = nil
     /// The contribution registry, for the shape a plugin declares for its own tool's result.
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
 
@@ -922,11 +1003,25 @@ struct ActivityResultView: View {
         return ResultShape.Selection(shape: .generic, placed: placed, remaining: members.map(\.key).filter { !placed.contains($0) })
     }
 
+    static func displayedSource(_ source: ActivityResultSource) -> ActivityResultSource {
+        var preview = source
+        if let displayed = source.audio?.displayedResult {
+            preview.resultText = displayed
+            // Audio removal changes list positions. Preserve the general notice when the
+            // original field had string cuts, and keep the exact pointers in Source.
+            if case .strings = source.resultCut { preview.resultCut = .unlocated }
+        }
+        return preview
+    }
+
     var body: some View {
-        let payload = ResultPayload.read(source.resultText, cut: source.resultCut)
+        let displayedSource = Self.displayedSource(source)
+        let payload = ResultPayload.read(displayedSource.resultText, cut: displayedSource.resultCut)
         let failed = source.failure != nil
-        let declared = Self.declared(source, payload: payload, failed: failed, registry: contributions?.registry)
-        let selection = Self.selection(source, payload: payload, failed: failed, declared: declared?.renderer)
+        let declared = Self.declared(displayedSource, payload: payload, failed: failed, registry: contributions?.registry)
+        let selection = Self.selection(displayedSource, payload: payload, failed: failed, declared: declared?.renderer)
+        let showsAudioOnly = source.audio != nil
+            && (displayedSource.resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // An image result is its thumbnails. A failure keeps the failure renderer.
         let images = selection.shape == .failure ? nil : source.images
         // The call's typed diff blocks come from its tool content, so they are drawn whatever the
@@ -935,27 +1030,34 @@ struct ActivityResultView: View {
         let changes = selection.shape == .failure ? nil : source.changes
         let replaced = Self.replacesBody(selection, changes: changes)
         VStack(alignment: .leading, spacing: 10) {
-            // The end of the result is gone, or values were shortened that no tag below marks.
-            if !failed, images == nil, !replaced, let sentence = ResultShape.notice(selection, payload: payload).sentence {
-                ResultTruncationBanner(text: sentence, metrics: metrics)
-            }
-            if let changes {
-                ResultChangeList(changes: changes, metrics: metrics, hidesSecrets: hidesChangeText ?? hidesSecrets)
-            }
-            if let images {
-                ResultImageRow(images: images, metrics: metrics)
-            } else if let declared {
-                DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
-                                   hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
-            } else if !replaced, !Self.isAbsentDiff(selection, changes: changes) {
-                typed(selection, payload: payload)
-            }
-            if images == nil, let value = payload.value, !selection.remaining.isEmpty {
-                let rows = ResultField.rows(value, keys: selection.remaining, shortened: payload.shortened)
-                let empty = rows.filter { $0.kind == .empty }.count
-                ResultDisclosure(title: (rows.count == 1 ? "1 more field" : "\(rows.count) more fields")
-                                 + (empty > 0 ? ", \(empty) empty" : ""), metrics: metrics) {
-                    ResultFieldList(rows: rows, metrics: metrics, hidesSecrets: hidesSecrets)
+            if let answeredQuestions, !failed {
+                PrettyAnsweredQuestionCard(questions: answeredQuestions, metrics: metrics, hidesSecrets: hidesSecrets)
+            } else {
+                // The end of the result is gone, or values were shortened that no tag below marks.
+                if !failed, images == nil, !replaced, let sentence = ResultShape.notice(selection, payload: payload).sentence {
+                    ResultTruncationBanner(text: sentence, metrics: metrics)
+                }
+                if let changes {
+                    ResultChangeList(changes: changes, metrics: metrics, hidesSecrets: hidesChangeText ?? hidesSecrets)
+                }
+                if let audio = source.audio {
+                    ResultAudioRow(audio: audio, metrics: metrics)
+                }
+                if let images {
+                    ResultImageRow(images: images, metrics: metrics)
+                } else if let declared {
+                    DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
+                                       hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
+                } else if !replaced, !Self.isAbsentDiff(selection, changes: changes), !showsAudioOnly || selection.shape == .failure {
+                    typed(selection, payload: payload, resultText: displayedSource.resultText)
+                }
+                if images == nil, let value = payload.value, !selection.remaining.isEmpty {
+                    let rows = ResultField.rows(value, keys: selection.remaining, shortened: payload.shortened)
+                    let empty = rows.filter { $0.kind == .empty }.count
+                    ResultDisclosure(title: (rows.count == 1 ? "1 more field" : "\(rows.count) more fields")
+                                     + (empty > 0 ? ", \(empty) empty" : ""), metrics: metrics) {
+                        ResultFieldList(rows: rows, metrics: metrics, hidesSecrets: hidesSecrets)
+                    }
                 }
             }
             ResultSourceDisclosure(source: source, metrics: metrics, hidesSecrets: hidesSecrets, copy: copy)
@@ -964,7 +1066,7 @@ struct ActivityResultView: View {
         .textSelection(.enabled)
     }
 
-    @ViewBuilder private func typed(_ selection: ResultShape.Selection, payload: ResultPayload) -> some View {
+    @ViewBuilder private func typed(_ selection: ResultShape.Selection, payload: ResultPayload, resultText: String?) -> some View {
         let value = payload.value ?? .null
         switch selection.shape {
         case .failure:
@@ -972,18 +1074,18 @@ struct ActivityResultView: View {
         case .empty(let sentence):
             ResultEmptyState(sentence: sentence, metrics: metrics)
         case .text:
-            ResultQuote(text: value.string ?? (source.resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines), metrics: metrics)
+            ResultQuote(text: value.string ?? (resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines), metrics: metrics)
         case .textFile:
-            textFile
+            textFile(resultText ?? "")
         case .terminal:
-            ResultWell(lines: ResultWell.plain(source.resultText ?? "", prompt: subject(["command", "cmd", "script"])),
+            ResultWell(lines: ResultWell.plain(resultText ?? "", prompt: subject(["command", "cmd", "script"])),
                        metrics: metrics, keepsEnd: true)
         case .change, .searchResults, .webResults:
             if let subject = subject(["file_path", "path", "pattern", "query", "url"]) {
                 ResultFieldList(rows: [ResultField(key: selection.shape == .change ? "file" : "looked_for", value: .string(subject))],
                                 metrics: metrics)
             }
-            ResultWell(lines: ResultWell.plain(source.resultText ?? ""), metrics: metrics)
+            ResultWell(lines: ResultWell.plain(resultText ?? ""), metrics: metrics)
         case .checklist(let key):
             PrettyPlanCard(items: PlanItem.items(key.flatMap { value[$0] } ?? value) ?? [], metrics: metrics)
         case .recordTable(let key):
@@ -992,7 +1094,7 @@ struct ActivityResultView: View {
         case .messageList(let key):
             messages((key.flatMap { value[$0] } ?? value).items ?? [], truncated: value["truncated"]?.bool == true)
         case .runRoster:
-            roster(value)
+            roster(value, shortened: payload.shortened)
         case .report:
             ResultFieldList(rows: ResultField.rows(value, keys: ["id"]), metrics: metrics, labels: ["id": "Reported by"])
         case .workerCard, .questionCard, .acknowledgement, .operationReceipt, .followUp, .controlState:
@@ -1025,7 +1127,7 @@ struct ActivityResultView: View {
 
     static func labels(_ shape: ResultShape) -> [String: String] {
         switch shape {
-        case .workerCard: ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
+        case .workerCard: RosterDrillDown.workerLabels
         case .questionCard: ["worker_id": "Asked by"]
         case .operationReceipt: ["id": "Operation"]
         case .controlState: ["held": "Developer holds input", "messages": "Queued follow-ups"]
@@ -1086,8 +1188,7 @@ struct ActivityResultView: View {
         }
     }
 
-    @ViewBuilder private var textFile: some View {
-        let text = source.resultText ?? ""
+    @ViewBuilder private func textFile(_ text: String) -> some View {
         let lines = ResultWell.fileLines(text, tool: source.name)
         let numbered = lines.first?.number == nil ? nil : lines
         VStack(alignment: .leading, spacing: 8) {
@@ -1107,7 +1208,7 @@ struct ActivityResultView: View {
         }
     }
 
-    private func roster(_ value: OrderedJSON) -> some View {
+    private func roster(_ value: OrderedJSON, shortened: ShortenedPaths) -> some View {
         let workers = value["workers"]?.items ?? []
         let requests = value["requests"]?.items ?? []
         return VStack(alignment: .leading, spacing: 10) {
@@ -1115,24 +1216,22 @@ struct ActivityResultView: View {
                 ResultEmptyState(sentence: "It reads as a run status.", metrics: metrics)
             }
             ResultFieldList(rows: ResultField.rows(value, keys: ["project", "status", "path", "task"].filter { value[$0] != nil }),
-                            metrics: metrics, labels: ["project": "Run", "path": "Folder"])
+                            metrics: metrics, hidesSecrets: hidesSecrets, labels: ["project": "Run", "path": "Folder"])
             if workers.isEmpty {
                 ResultEmptyState(sentence: "No workers.", metrics: metrics)
             } else {
-                ResultRecordTable(items: workers, metrics: metrics,
-                                  columns: ["name", "role", "state", "host", "result"].filter { key in
-                                      key != "result" || workers.contains { $0[key] != nil }
-                                  })
+                ResultRosterWorkers(workers: workers, metrics: metrics, hidesSecrets: hidesSecrets,
+                                    shortened: shortened.under("workers"))
             }
             if value["requests"] != nil {
                 if requests.isEmpty {
                     ResultEmptyState(sentence: "No open requests.", metrics: metrics)
                 } else {
-                    ResultRecordTable(items: requests, metrics: metrics, columns: ["question", "status", "answer"])
+                    ResultRecordTable(items: requests, metrics: metrics, hidesSecrets: hidesSecrets, columns: ["question", "status", "answer"])
                 }
             }
             if let integrations = value["integrations"]?.items, !integrations.isEmpty {
-                ResultFieldList(rows: [ResultField(key: "integrations", value: .array(integrations))], metrics: metrics)
+                ResultFieldList(rows: [ResultField(key: "integrations", value: .array(integrations))], metrics: metrics, hidesSecrets: hidesSecrets)
             }
         }
     }

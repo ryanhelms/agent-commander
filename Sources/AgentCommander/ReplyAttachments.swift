@@ -3,29 +3,31 @@ import Observation
 import SwiftUI
 
 // REPLY ATTACHMENTS (DESIGN.md, "Pretty transcript"; spec section H, "ACP content blocks")
-// An agent may send a resource link or an embedded text resource as one chunk of its reply. The
+// A reply chunk can carry a resource link, embedded resource, image or audio. The
 // service's message for that chunk holds only the content type, the MIME type and a marker; the
 // chunk itself stays behind the message's live source cursor.
 //
 //   Values          ReplyAttachmentMark     what the message says: content type, cursor, turn
-//                   ReplyAttachment         the link or the text the source record holds
+//                   ReplyAttachment         the attachment the source record holds
 //   Feature layer   ReplyAttachmentStore    one read of the source record per chunk
 //   Boundary        ReplyAttachmentReader   the source read, as a closure
 //   Molecules       ReplyLinkRow            the link: name, then title, type and size
 //                   ReplyResourceQuote      the text, quoted beside the report rule
 //
-// Nothing is inferred. The link or the text is read only from the original ACP update at the
+// Nothing is inferred. The attachment is read only from the original ACP update at the
 // message's exact cursor: an `agent_message_chunk` of this worker's session and turn whose content
 // is the type the message states. The message's text, a neighbouring chunk, another record with
 // the same address and another session are never read in its place. Until such a record is read,
 // and when none is kept, the message keeps its place as a folded session update. Nothing is
 // fetched: a link opens only on a click, through the transcript's link policy.
 
-/// What the service's message says about one reply chunk that is a resource link or a resource.
+/// What the service's message says about one reply chunk that is an attachment.
 struct ReplyAttachmentMark: Hashable, Sendable {
     enum Content: String, Sendable {
         case link = "resource_link"
         case resource
+        case image
+        case audio
     }
 
     let content: Content
@@ -34,7 +36,7 @@ struct ReplyAttachmentMark: Hashable, Sendable {
     /// The turn of that record, which narrows the read. Nil outside a turn.
     let turnID: String?
 
-    /// Nil unless the message is one live reply chunk of one of the two content types: source
+    /// Nil unless the message is one live reply chunk of one of the supported content types: source
     /// `live`, kind `agent_message_chunk`, a cursor, and no tool call. A developer's message, a
     /// tool result, a chunk of another content type and a message that names several source
     /// records are not marked.
@@ -71,14 +73,26 @@ enum ReplyAttachment: Equatable, Sendable {
         let text: String
     }
 
+    /// The facts about an embedded binary resource. The decoded bytes are discarded.
+    struct Blob: Equatable, Sendable {
+        let uri: String
+        var mimeType: String? = nil
+        let size: Int64
+    }
+
     case link(Link)
     case resource(Resource)
+    case blob(Blob)
+    case image(ResultImages)
+    case audio(ResultAudio)
 
     /// The SDK's type for an original `session/update` params object, and for an update alone.
     static let paramsType = "acp.session_update_params"
     static let updateType = "acp.session_update"
     /// Characters of embedded text drawn. A longer text keeps the fallback.
     static let textLimit = 512 << 10
+    /// The largest encoded blob whose size Pretty counts.
+    static let blobEncodedLimit = 1 << 20
 
     /// The attachment of the chunk `mark` names, from the pages read for it. Nil unless exactly
     /// one record sits at the mark's cursor and it is that chunk's original update.
@@ -125,11 +139,29 @@ enum ReplyAttachment: Equatable, Sendable {
             self = .link(Link(name: name, uri: uri, title: optional(content["title"]),
                               mimeType: optional(content["mimeType"]), size: size))
         case .resource:
-            // A text resource only: a blob has no `text` and keeps the fallback.
-            guard let resource = content["resource"], let uri = optional(resource["uri"]),
-                  let text = resource["text"]?.stringValue, text.contains(where: { !$0.isWhitespace }),
-                  text.utf8.count <= Self.textLimit else { return nil }
-            self = .resource(Resource(uri: uri, mimeType: optional(resource["mimeType"]), text: text))
+            guard let resource = content["resource"], let uri = optional(resource["uri"]) else { return nil }
+            let mimeType = optional(resource["mimeType"])
+            if let text = resource["text"]?.stringValue {
+                guard text.contains(where: { !$0.isWhitespace }), text.utf8.count <= Self.textLimit else { return nil }
+                self = .resource(Resource(uri: uri, mimeType: mimeType, text: text))
+            } else {
+                guard let blob = resource["blob"]?.stringValue, !blob.isEmpty, blob.utf8.count <= Self.blobEncodedLimit,
+                      let bytes = RecordBase64.decode(blob[...].utf8), !bytes.isEmpty else { return nil }
+                self = .blob(Blob(uri: uri, mimeType: mimeType, size: Int64(bytes.count)))
+            }
+        case .image:
+            guard let mimeType = content["mimeType"]?.stringValue,
+                  let format = ResultImages.Format(rawValue: mimeType.trimmingCharacters(in: .whitespaces).lowercased())
+            else { return nil }
+            if let data = ResultImages.bytes(content["data"]?.stringValue, format: format) {
+                self = .image(ResultImages(images: [.init(format: format, data: data)], unkept: []))
+            } else {
+                self = .image(ResultImages(images: [], unkept: [format]))
+            }
+        case .audio:
+            guard content["mimeType"]?.stringValue == ResultAudio.mimeType else { return nil }
+            let part = ResultAudio.Clip(base64: content["data"]?.stringValue).map(ResultAudio.Part.clip) ?? .unkept
+            self = .audio(ResultAudio(parts: [part]))
         }
     }
 }
@@ -158,6 +190,11 @@ extension ReplyAttachment.Link {
     }
 }
 
+extension ReplyAttachment.Blob {
+    /// A blob is described by its address, decoded size and optional media type.
+    var row: ReplyAttachment.Link { ReplyAttachment.Link(name: uri, uri: uri, mimeType: mimeType, size: size) }
+}
+
 extension ReplyAttachment.Resource {
     /// The line above the quoted text: where it is from, and its type.
     func caption(hidesSecrets: Bool = false) -> String {
@@ -176,7 +213,7 @@ extension ReplyAttachment {
 }
 
 extension TranscriptEntry {
-    /// The mark of a reply chunk that is a resource link or a resource. Nil for every other entry.
+    /// The mark of a reply chunk that is an attachment. Nil for every other entry.
     var replyAttachment: ReplyAttachmentMark? {
         guard case .other = kind else { return nil }
         return origin?.replyAttachment
@@ -357,12 +394,14 @@ struct ReplyLinkRow: View {
     let link: ReplyAttachment.Link
     let metrics: PrettyMetrics
     var hidesSecrets = false
+    /// An embedded blob's address is text, even when its scheme is otherwise openable.
+    var embedded = false
 
     var body: some View {
         let name = ReplyAttachment.shown(link.name, hidesSecrets: hidesSecrets)
         let caption = link.caption(hidesSecrets: hidesSecrets)
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "link").font(.system(size: metrics.detailSize - 1.5, weight: .medium))
+            Image(systemName: embedded ? "doc" : "link").font(.system(size: metrics.detailSize - 1.5, weight: .medium))
                 .foregroundStyle(.inkSecondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
@@ -379,12 +418,12 @@ struct ReplyLinkRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(ReplyAttachment.shown(link.uri, hidesSecrets: hidesSecrets))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Linked resource")
+        .accessibilityLabel(embedded ? "Embedded resource" : "Linked resource")
     }
 
     /// The name: the link, which is the row's one Tab stop, or text for a scheme that is not opened.
     @ViewBuilder private func title(_ name: String, wraps: Bool) -> some View {
-        if let url = link.openable {
+        if !embedded, let url = link.openable {
             PrettyLinkButton(title: name, size: metrics.bodySize, wraps: wraps) { openURL(url) }
                 .accessibilityLabel(name)
                 .accessibilityHint(url.isFileURL ? "Shows the file in Finder" : "Opens the link in the browser")

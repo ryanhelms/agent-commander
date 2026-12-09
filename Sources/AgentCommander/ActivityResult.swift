@@ -704,6 +704,12 @@ enum ResultShape: Equatable {
             guard let key else { return ResultField.marksCell(rest, of: value.items ?? []) }
             if first == key { return ResultField.marksCell(rest.dropFirst(), of: value[key]?.items ?? []) }
             return selection.remaining.contains(first) && field()
+        case .runRoster where first == "workers":
+            // Only marks in the visible roster columns can replace the general notice. Fields
+            // in a closed worker card need the notice until that card is opened.
+            let workers = value["workers"]?.items ?? []
+            guard let step = rest.first, let index = Int(step), workers.indices.contains(index) else { return false }
+            return ResultField.marksCell(rest.dropFirst(), of: workers, columns: RosterDrillDown.columns(workers))
         default:
             // The renderer's own properties are drawn without marks; "More fields" has them.
             return selection.remaining.contains(first) && field()
@@ -1049,5 +1055,63 @@ enum SecretValues {
         case .object(let members): members.reduce(0) { $0 + count($1.value, key: $1.key) }
         default: 0
         }
+    }
+}
+
+/// A status result's worker card is local to that roster, keyed by the exact ID
+/// the service projected. A name or a position never selects a worker.
+enum RosterDrillDown {
+    static let workerLabels = ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
+    static let labels = workerLabels.merging(["parent": "Parent", "parent_id": "Parent ID", "id": "Worker ID"]) { _, roster in roster }
+
+    /// Worker card fields first, then the other fields in the order the service sent them.
+    private static let cardOrder = ["name", "role", "parent", "parent_id", "state", "task", "host", "client", "connection",
+                                    "worktree", "branch", "created_at", "result", "error", "id"]
+
+    static func columns(_ workers: [OrderedJSON]) -> [String] {
+        let columns = ["name", "role", "state", "host"]
+        return workers.contains { $0["result"] != nil } ? columns + ["result"] : columns
+    }
+
+    /// Unidentified, shortened and ambiguous rows still appear in the table without a button.
+    static func rowIDs(_ workers: [OrderedJSON], shortened: ShortenedPaths = .none) -> [String?] {
+        var counts: [String: Int] = [:]
+        let ids = workers.enumerated().map { index, worker -> String? in
+            let members = worker.members?.filter { $0.key == "id" }
+            guard members?.count == 1, let id = members?.first?.value.string,
+                  !id.isEmpty, id == id.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !shortened.under(index).under("id").isHere else { return nil }
+            counts[id, default: 0] += 1
+            return id
+        }
+        return ids.map { $0.flatMap { counts[$0] == 1 ? $0 : nil } }
+    }
+
+    static func row(_ id: String, in workers: [OrderedJSON], shortened: ShortenedPaths = .none) -> Int? {
+        rowIDs(workers, shortened: shortened).firstIndex { $0 == id }
+    }
+
+    static func card(_ index: Int, in workers: [OrderedJSON], shortened: ShortenedPaths = .none) -> [ResultField] {
+        let ids = rowIDs(workers, shortened: shortened)
+        guard workers.indices.contains(index), ids[index] != nil else { return [] }
+        let record = workers[index]
+        let fields = shortened.under(index)
+        var rows = ResultField.rows(record, shortened: fields)
+        if record["parent"] == nil, !fields.under("parent_id").isHere, let parent = record["parent_id"]?.string,
+           let at = ids.firstIndex(where: { $0 == parent }), let name = workers[at]["name"], name.string?.isEmpty == false {
+            rows.append(ResultField(key: "parent", value: name, shortened: shortened.under(at).under("name")))
+        }
+        func rank(_ key: String) -> Int { cardOrder.firstIndex(of: key) ?? cardOrder.count }
+        return rows.enumerated().sorted { left, right in
+            (rank(left.element.key), left.offset) < (rank(right.element.key), right.offset)
+        }.map(\.element)
+    }
+
+    /// The name used by the button and card. Help and accessibility follow the same masking as the cells.
+    static func displayName(_ worker: OrderedJSON, hidesSecrets: Bool) -> String {
+        let key = worker["name"]?.string?.isEmpty == false ? "name" : "id"
+        guard let value = worker[key], let text = value.string else { return "Unknown worker" }
+        let name = ShortenedPaths.unmarked(text)
+        return hidesSecrets && SecretValues.looksSecret(key: key, value: value) ? SecretValues.hidden(name) : name
     }
 }

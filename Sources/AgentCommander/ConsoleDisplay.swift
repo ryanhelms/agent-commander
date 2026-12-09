@@ -76,6 +76,7 @@ enum PrettyContent {
     static func isPresentable(entries: [TranscriptEntry], rawOutput: String) -> Bool {
         if entries.isEmpty { return !isBlank(rawOutput) }
         return entries.contains { entry in
+            if entry.providerSignal != nil { return true }
             if case .other(_, let text) = entry.kind {
                 // A typed event can have a readable summary even without message text.
                 let kind = entry.origin?.kind ?? ""
@@ -104,6 +105,7 @@ enum PrettyContent {
     }
 
     static func isSubstantive(_ entry: TranscriptEntry) -> Bool {
+        guard !entry.isPromptSuggestions else { return false }
         switch entry.kind {
         case .prose(let text, _): return !isBlank(text)
         case .tool: return true
@@ -154,22 +156,41 @@ struct PrettyConsole: View {
 
     let input: ConsoleViewInput
 
+    private struct EmptyDetailRevision: Equatable {
+        let worker: String
+        let stoppedACP: Bool
+    }
+
+    /// The owner-only detail read is scoped to this worker, whose bound session cannot change.
+    /// A bounded window or any visible transcript must still place results using console events.
+    static func retainedStop(for input: ConsoleViewInput, summaries: [ToolDetailSummary]) -> PrettyTurnEnd? {
+        guard input.stoppedACP, !input.showsRecent, input.entries.isEmpty,
+              !PrettyContent.isPresentable(entries: [], rawOutput: input.rawOutput) else { return nil }
+        return PrettyTurnEnd.latestRetainedStop(summaries)
+    }
+
     var body: some View {
         // A form reply from before the worker's first event is a line of its own. A bounded
-        // surface's window is not the worker's whole transcript, so it draws none from an empty one.
-        let repliedBeforeFirstEvent = input.entries.isEmpty && !input.showsRecent
-            && PrettyFormOutcome.hasReplyBeforeFirstEvent(Array((details?.summaries(worker: input.consoleID) ?? [:]).values))
-        if let statement = ConsoleEmptyStatement.resolve(for: input, repliedBeforeFirstEvent: repliedBeforeFirstEvent) {
+        // surface's window is not the worker's whole transcript, so it draws neither fallback.
+        let summaries = input.entries.isEmpty && !input.showsRecent
+            ? Array((details?.summaries(worker: input.consoleID) ?? [:]).values) : []
+        let repliedBeforeFirstEvent = PrettyFormOutcome.hasReplyBeforeFirstEvent(summaries)
+        let retainedStop = Self.retainedStop(for: input, summaries: summaries)
+        if retainedStop == nil,
+           let statement = ConsoleEmptyStatement.resolve(for: input, repliedBeforeFirstEvent: repliedBeforeFirstEvent) {
             PrettyEmptyConversation(statement: statement, density: input.density, inset: input.horizontalInset)
                 // The conversation view reads the stored details; with none drawn, read them here.
-                .task(id: input.consoleID) { await details?.refresh(worker: input.consoleID) }
+                .task(id: EmptyDetailRevision(worker: input.consoleID, stoppedACP: input.stoppedACP)) {
+                    await details?.refresh(worker: input.consoleID)
+                }
         } else {
             PrettyConsoleView(consoleID: input.consoleID, entries: input.entries, rawOutput: input.rawOutput,
                               density: input.density, horizontalInset: input.horizontalInset,
                               awaitingToolID: input.awaitingToolID, approvalOwner: input.approvalOwner,
                               exactApprovalToolID: input.exactApprovalToolID, stories: input.stories,
                               anchor: input.anchor, showsRecent: input.showsRecent, live: input.live,
-                              reportsAsCoordinator: input.reportsAsCoordinator, background: input.background)
+                              reportsAsCoordinator: input.reportsAsCoordinator, background: input.background,
+                              retainedStop: retainedStop)
         }
     }
 }
@@ -212,6 +233,8 @@ struct PrettyConsoleView: View {
     var reportsAsCoordinator = false
     /// The jobs this console's calls started, each read by exact ID (`BackgroundJobs`).
     var background: [BackgroundJob] = []
+    /// A stopped ACP session's last reason when the full console has no transcript to place it in.
+    var retainedStop: PrettyTurnEnd? = nil
     /// How far each streamed reply has shown, shared by every surface (`PrettyRevealStore`).
     var reveals: PrettyRevealStore = .shared
     /// The contribution registry, for the kinds and sentences plugins give their own tools.
@@ -258,7 +281,8 @@ struct PrettyConsoleView: View {
         let conversation = ConversationActivity.items(displayed, awaitingToolID: awaitingToolID, anchor: anchor)
         let built = ActivityConversation.items(conversation, awaitingToolID: awaitingToolID, facts: facts,
                                                reportsAsCoordinator: reportsAsCoordinator)
-        let ended = PrettyRecordPlacement.withTurnEnds(built, summaries: records, worker: worker, summary: lookup)
+        let ended = retainedStop.map { [PrettyItem.turnEnd($0)] }
+            ?? PrettyRecordPlacement.withTurnEnds(built, summaries: records, worker: worker, summary: lookup)
         // A form reply's line follows the console event it was sent after, before the turn's end.
         let placed = PrettyRecordPlacement.withFormOutcomes(ended, summaries: records, worker: worker, summary: lookup)
         // Chosen from the finished items, so a failure keeps its line and a group its count.
@@ -270,6 +294,7 @@ struct PrettyConsoleView: View {
         let jobs = background + ProviderJobs.jobs(summaries: records, record: { key in store?.record(worker: worker, key: key) },
                                                   entries: entries, worker: worker,
                                                   hidesSecrets: store?.hidesSecrets ?? false)
+            + ACPChildJobs.jobs(entries: entries)
         guard let live, live.isActive || live.isDisconnected, let thought = ActivityConversation.liveThought(in: items) else {
             return Layout(items: chosen, jobs: jobs)
         }
@@ -313,8 +338,8 @@ struct PrettyConsoleView: View {
         let scope = stories.scope(canOpenSource: access?.openSource != nil)
         let layout = layout()
         let shown = layout.items
-        // No entry and no line: the unformatted output. A form reply from before the worker's
-        // first event is a line, and is drawn as one.
+        // No entry and no line: the unformatted output. A stored stop reason or a form reply
+        // from before the first event is a line, and is drawn as one.
         let isUnformatted = entries.isEmpty && shown.isEmpty
         let writing = writingReply(shown)
         GeometryReader { column in
@@ -376,6 +401,8 @@ struct PrettyConsoleView: View {
                 guard case .tool(let name, _, let result) = entry.kind,
                       PrettyToolCard.kind(name: name, result: result, summary: details?.summary(worker: consoleID, key: entry.detailKey)) != nil
                 else { return nil }
+                if name == PrettyPullRequest.toolName,
+                   PrettyPullRequest.callKey(for: entry, in: entries, worker: consoleID) == nil { return nil }
                 return entry.detailKey
             }
             for key in ProviderJobs.recordsToRead(records) + PrettyRecordPlacement.thoughtsToRead(records) + cards {
@@ -476,9 +503,11 @@ struct PrettyConsoleView: View {
             }
         case .card(let card):
             let key = card.entry?.detailKey ?? card.step.id
+            let record = details?.record(worker: consoleID, key: key)
+            let pullRequest = card.entry.flatMap { PrettyPullRequest.read(entry: $0, in: entries, worker: consoleID, record: record) }
             PrettyToolCardView(card: card, summary: details?.summary(worker: consoleID, key: key),
-                               record: details?.record(worker: consoleID, key: key), metrics: metrics,
-                               isExpanded: isExpanded(card.step.id), toggle: { toggle(card.step.id) }) {
+                               record: record, metrics: metrics, isExpanded: isExpanded(card.step.id),
+                               toggle: { toggle(card.step.id) }, pullRequest: pullRequest) {
                 detail(card.step, scope: scope, metrics: metrics)
             }
         case .approval(let step):
@@ -623,6 +652,8 @@ struct PrettyConsoleView: View {
     private func result(_ entry: TranscriptEntry, step: ActivityStep, metrics: PrettyMetrics) -> some View {
         let record = details?.record(worker: consoleID, key: entry.detailKey)
         let summary = details?.summary(worker: consoleID, key: entry.detailKey)
+        let answers = PrettyAnsweredQuestion.read(entry: entry, in: entries, worker: consoleID, record: record)
+        let hidesSecrets = details?.hidesSecrets ?? false
         return VStack(alignment: .leading, spacing: 0) {
             // The file and line this worker's own call reported, from its latest stored summary.
             if let location = summary?.openableLocation, let intents = access?.toolLocation {
@@ -630,9 +661,9 @@ struct PrettyConsoleView: View {
                                    metrics: metrics)
             }
             ActivityResultView(source: ActivityResultSource(entry: entry, step: step, record: record, summary: summary,
-                                                            hidesSecrets: details?.hidesSecrets ?? false),
-                               metrics: metrics, hidesSecrets: details?.settings.hideSecrets ?? false,
-                               hidesChangeText: details?.hidesSecrets, copy: copy)
+                                                            hidesSecrets: hidesSecrets),
+                               metrics: metrics, hidesSecrets: answers == nil ? details?.settings.hideSecrets ?? false : hidesSecrets,
+                               hidesChangeText: details?.hidesSecrets, copy: copy, answeredQuestions: answers)
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
         }
         // The full record is read only now that the line is open.
@@ -698,9 +729,24 @@ struct PrettyConsoleView: View {
                         ReplyLinkRow(link: link, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false)
                     case .resource(let resource):
                         ReplyResourceQuote(resource: resource, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false)
+                    case .blob(let blob):
+                        ReplyLinkRow(link: blob.row, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false, embedded: true)
+                    case .image(let images):
+                        ResultImageRow(images: images, metrics: metrics)
+                    case .audio(let audio):
+                        ResultAudioRow(audio: audio, metrics: metrics)
                     }
                 }
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
+            } else if entry.origin?.isHistoryGap == true {
+                // The title, then the service's own sentence from this message. The provider's
+                // reason stays in the gap's source record; nothing is read for the row.
+                PrettyHistoryGapRow(note: PrettyHistoryGapRow.note(for: entry, hidesSecrets: details?.hidesSecrets ?? false),
+                                    metrics: metrics)
+                    .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
+            } else if let failure = ActivityStep(modelFailure: entry, hidesSecrets: details?.hidesSecrets ?? false) {
+                ActivityFailureLine(step: failure, isExpanded: false, metrics: metrics, opens: false, toggle: {}) { EmptyView() }
+                    .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else if let event = ActivityEvent(entry: entry, hidesSecrets: details?.hidesSecrets ?? false) {
                 // A warning, harness stderr or a permission notice: one visible line in the
                 // attention ink. It never carries a reply; a request is answered only in its form.
@@ -1239,6 +1285,7 @@ struct PrettyTable: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

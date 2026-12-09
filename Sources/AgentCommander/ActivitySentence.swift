@@ -905,7 +905,7 @@ enum ActivityWords {
 
     static func provider(name: String, detail: String?, summary: ToolDetailSummary? = nil,
                          record: ToolDetailRecord? = nil, hidesSecrets: Bool = false) -> ActivityWording {
-        if let special = special(name: name, detail: detail, summary: summary, record: record) { return special }
+        if let special = special(name: name, detail: detail, summary: summary, record: record, hidesSecrets: hidesSecrets) { return special }
         let kind = providerKind(name)
         // Only the generic sentence of an unknown tool names the tool, and its help repeats it.
         let name = kind == .other ? shownName(name, hidesSecrets: hidesSecrets) : name
@@ -982,7 +982,8 @@ enum ActivityWords {
     /// The provider's own tools that are not a file, search, command or web call (section H).
     /// Matched on the tool's whole name, so an extension's `wait` is not read as the provider's.
     /// Each sentence names a value only when the stored call holds it.
-    static func special(name: String, detail: String?, summary: ToolDetailSummary?, record: ToolDetailRecord?) -> ActivityWording? {
+    static func special(name: String, detail: String?, summary: ToolDetailSummary?, record: ToolDetailRecord?,
+                        hidesSecrets: Bool = false) -> ActivityWording? {
         func make(_ running: ActivitySentence, _ done: ActivitySentence, _ failed: String, key: String, one: String,
                   many: String? = nil, tag: ActivityTag? = nil) -> ActivityWording {
             ActivityWording(running: running, done: done, fallback: done, failed: ActivitySentence(failed),
@@ -1034,7 +1035,8 @@ enum ActivityWords {
             return make(ActivitySentence("Running a script"), ActivitySentence("Ran a script"), "A script failed",
                         key: lower, one: "ran a script", many: "ran %d scripts")
         case "askuserquestion", "request_user_input":
-            let question = PrettyChoiceQuestion.questions(input: record?.input).first?.question ?? field("question")
+            let question = (PrettyChoiceQuestion.questions(input: record?.input).first?.question ?? field("question"))
+                .map { PrettyAnsweredQuestion.display($0, hidesSecrets: hidesSecrets) }
             return make(ActivitySentence("Asking"),
                         ActivitySentence(question.map { "Asked: " + quote($0) } ?? "Asked a question"),
                         "Couldn't ask", key: "askuser", one: "asked a question", many: "asked %d questions")
@@ -1139,9 +1141,11 @@ enum ActivitySteps {
         apply(ActivityWords.provider(name: name, detail: detail, summary: summary, record: record,
                                      hidesSecrets: facts.hidesSecrets),
               to: &step, status: status, result: result, hidesSecrets: facts.hidesSecrets)
-        // The stored result is an image. Only the full record says so, so the tag shows once
-        // that record has been read: nothing in the summary or the call's text is taken as one.
-        if step.state == .done, step.tag == nil, record?.resultImages != nil { step.tag = .image }
+        // Only typed parts of the full record supply an attachment tag.
+        if step.state == .done, step.tag == nil {
+            if record?.resultImages != nil { step.tag = .image }
+            else if record?.resultAudio != nil { step.tag = .audio }
+        }
         // The same holds for the counts of a finished edit: they come from the full record's
         // typed diff blocks, once it has been read, and only when they are exact. An interrupted
         // edit is not a finished one.
@@ -1484,8 +1488,12 @@ enum ActivityConversation {
                     // One row per compaction, where its first update arrived. It ends the group.
                     flush()
                     out.append(.compaction(compaction))
+                } else if entry.origin?.isHistoryGap == true {
+                    // A gap the provider reported, where it arrived. Never folded: it ends the group.
+                    flush()
+                    out.append(.entry(entry))
                 } else if let mark = entry.replyAttachment, facts.replyAttachment(mark) != nil {
-                    // A link or a text resource the agent sent as part of its reply: it ends the
+                    // An attachment the agent sent as part of its reply: it ends the
                     // group where it arrived, as prose does.
                     flush()
                     out.append(.entry(entry))
@@ -1620,8 +1628,9 @@ enum ActivityConversation {
             case .entry(let entry):
                 // A provider notice that does not fold (a warning, an error, or one with no
                 // stated level) stays, where it arrived. Every other entry is left out.
-                // Chosen by the notice's level alone: no title is read or prepared here.
-                if entry.origin?.notice?.folds == false { shown.append(item) }
+                // History gaps and non-folding legacy signals also stay in the recent view.
+                if entry.origin?.notice?.folds == false || entry.origin?.isHistoryGap == true
+                    || entry.providerSignal?.folds == false { shown.append(item) }
             case .plan, .approval, .card, .turnEnd, .formOutcome, .message:
                 break
             }

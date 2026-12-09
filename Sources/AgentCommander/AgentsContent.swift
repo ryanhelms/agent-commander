@@ -147,6 +147,7 @@ extension RunContent {
                     choices: question.choices ?? [],
                     toolCall: question.toolCall,
                     awaitingApprovalToolID: awaitingToolID,
+                    providerPlanDigest: question.providerPlanDigest,
                     details: console.details)
             }
             // The developer's requests are the worker's actionable ones. The rest stay with the

@@ -54,6 +54,7 @@ extension CommanderWindowServices {
     var compactions: CompactionSummaryStore { agents.compactions }
     var replyAttachments: ReplyAttachmentStore { agents.replyAttachments }
     var sessionMessages: SessionMessageStore { agents.sessionMessages }
+    var promptSuggestions: PromptSuggestionStore { agents.promptSuggestions }
     var contributions: ContributionMirror { pluginStore.contributions }
     var contributionHost: ContributionHost { pluginStore.contributionHost }
 

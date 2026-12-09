@@ -8,12 +8,13 @@ import SwiftUI
 //   RunHeader           = Breadcrumb + StatusLabel + run actions
 //   NavigationRail      = BrandMark + NavigationRow
 
+/// A feature's optional command in the worker menus and its optional focused worker content.
 struct WorkerActionAccessory {
     let title: String
     let symbol: String
     let accessibilityLabel: String
     let open: () -> Void
-    let presentation: AnyView
+    let inlineContent: (CGFloat) -> AnyView?
 }
 
 extension Array {
