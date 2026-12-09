@@ -53,6 +53,7 @@ func systemCommands() []command {
 		networkInboxCommand,
 		networkOnlineCommand,
 		networkReceiptCommand,
+		networkSubmitCommand,
 		networkBoardListCommand,
 		hostsCommand,
 		relayCommand,

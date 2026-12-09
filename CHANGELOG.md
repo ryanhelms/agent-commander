@@ -6,6 +6,8 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Added
 
+- Managed coordinators can submit network operations from JSON on stdin with `agentctl network-submit`.
+
 - Managed workers can invoke an active follow-up's app tool with `agentctl call-frontend`.
 
 - Managed workers can inspect and wait for run status with `agentctl status`.
