@@ -2,7 +2,7 @@
 
 ## Coordination and PR verification
 
-When several sessions work on the same issue, name one coordinator before parallel edits begin. Assign workers distinct scopes. The coordinator owns integration, the current verification status, and the merge under the existing Agentflow policy. When the coordinator changes, explicitly transfer ownership to the incoming session.
+When several sessions work on the same issue, name one coordinator before parallel edits begin. Assign workers distinct scopes. The coordinator owns integration, the current verification status, and the merge. When the coordinator changes, explicitly transfer ownership to the incoming session.
 
 For a PR with multiple manual checks, keep one checklist in the PR. Record the commit tested, which checks passed, links to relevant evidence, remaining blockers, and the next action. Use that checklist as the handoff and update it before transferring ownership. Distinguish fixture results from live-provider results when both matter.
 
@@ -30,7 +30,7 @@ When a change is ready for the user to test, the reload owner runs `make reload`
 
 From a cloud session, reload on the user's Mac through Remote Control. Run `cd` into the chosen checkout and `make reload` with any options as separate commands so the shell allow rule matches.
 
-Verify the running app's checkout and built revision after the reload. Report the branch or revision and any service or relay restart. If a step fails, report the failing step, its error, and what is running. If the app still runs from a merged worktree, launch and verify the primary checkout's merged `develop` build before that worktree is removed by `agentflow finish` or `agentflow sweep`.
+Verify the running app's checkout and built revision after the reload. Report the branch or revision and any service or relay restart. If a step fails, report the failing step, its error, and what is running. If the app still runs from a merged worktree, launch and verify the primary checkout's merged `develop` build before that worktree is removed.
 
 ## Improving the workflow
 
