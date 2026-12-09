@@ -17,6 +17,7 @@ func appendConsoleEvents(retained, incoming []ConsoleEvent) []ConsoleEvent {
 			}
 			if event.TextOp == "replace" {
 				retained[last].Text, retained[last].TextOp = event.Text, event.TextOp
+				retained[last].ProviderSignal = event.ProviderSignal
 			} else {
 				retained[last].Text += event.Text
 			}
@@ -43,7 +44,7 @@ func extendsConsoleText(previous, next ConsoleEvent) bool {
 	fits := len(previous.Text)+len(next.Text) <= segmentBytes
 	if previous.ACP == nil && next.ACP == nil && previous.TextID != "" &&
 		previous.TextID == next.TextID && previous.Kind == next.Kind {
-		return next.TextOp == "replace" || next.TextOp == "append" && fits
+		return next.TextOp == "replace" || next.TextOp == "append" && previous.ProviderSignal == "" && fits
 	}
 	a, b := previous.ACP, next.ACP
 	return fits && joinsACPText(previous, next) && a.MessageOp == "" && b.MessageOp == "" &&

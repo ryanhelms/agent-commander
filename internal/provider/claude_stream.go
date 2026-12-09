@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -193,6 +194,25 @@ func (p *claudePartialText) merge(frame streamEvent, blocks []contentBlock) []cl
 		merged = append(merged, item)
 	}
 	return merged
+}
+
+// discardMessage returns addresses for an empty API error's exact message.
+// Its partial text must neither remain visible nor print at a later boundary.
+func (p *claudePartialText) discardMessage(frame streamEvent) []string {
+	var message struct{ ID string }
+	if json.Unmarshal(frame.Message, &message) != nil || message.ID == "" {
+		return nil
+	}
+	scope := claudeTextScope{frame.Session, frame.Parent}
+	var addresses []string
+	p.blocks = slices.DeleteFunc(p.blocks, func(block claudePartialBlock) bool {
+		if block.claudeTextScope != scope || block.message != message.ID {
+			return false
+		}
+		addresses = append(addresses, block.key)
+		return true
+	})
+	return addresses
 }
 
 // flush prints pending blocks at a message boundary but keeps their

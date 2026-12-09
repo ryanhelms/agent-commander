@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,12 +9,16 @@ import (
 	"os"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	model "agent-acp.local/sdks/go/model"
 	"agent-acp.local/sdks/go/runtime"
 	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/service"
+	acp "github.com/coder/acp-go-sdk"
 )
+
+const promptSuggestionsKind = "prompt_suggestions_update"
 
 func configureACPActivity(config *runtime.Config) {
 	enabled := os.Getenv("AGENT_COMMANDER_ACP_SESSION_ACTIVITY") == "on"
@@ -26,6 +31,10 @@ func configureACPActivity(config *runtime.Config) {
 // properties and open values are addressable in the worker's scoped history.
 func acpActivityEvent(update *acpprocessor.Update, source, cursor string) service.ConsoleEvent {
 	a := update.Activity(source, cursor)
+	if a.Kind == promptSuggestionsKind {
+		a.Cursor = ""
+		a.ItemCount, _ = promptSuggestionCount(update)
+	}
 	value := "[ACP " + a.Kind + "]"
 	kind := "output"
 	v := &update.Value
@@ -72,9 +81,6 @@ func acpActivityEvent(update *acpprocessor.Update, source, cursor string) servic
 		value += " " + v.Notice.Title
 	case v.SubagentUpdate != nil:
 		value = "Provider child session"
-		if title := v.SubagentUpdate.Title.Ptr(); title != nil {
-			value += " · " + previewPrefix(consoleText(*title), 256)
-		}
 	}
 	return service.ConsoleEvent{Kind: kind, Text: previewText(value), ACP: a}
 }
@@ -123,6 +129,13 @@ func acpExtensionEvent(obs *model.Observation, source string) service.ConsoleEve
 	if update, ok := acpprocessor.ExtensionUpdate(ext); ok {
 		return acpObservationActivity(&update, obs, source)
 	}
+	if isUnparsedPromptSuggestion(ext) {
+		return unparsedPromptSuggestion(source)
+	}
+	if ext.GetType() == "subagent_update" {
+		return service.ConsoleEvent{Kind: "output", Text: "Provider child session",
+			ACP: acpprocessor.Reference(source, obs.GetCursor(), "subagent_update", "")}
+	}
 	if source == "provider" && (promptMediaExtension(ext.GetType()) || (ext.GetMediaType() != "" &&
 		ext.GetMediaType() != "application/json" && !strings.HasPrefix(ext.GetMediaType(), "text/"))) {
 		return service.ConsoleEvent{Kind: "output", Text: historyAttachmentLabel}
@@ -137,14 +150,90 @@ func acpExtensionEvent(obs *model.Observation, source string) service.ConsoleEve
 
 func acpObservationActivity(update *acpprocessor.Update, obs *model.Observation, source string) service.ConsoleEvent {
 	event := acpActivityEvent(update, source, obs.Cursor)
-	if update.Kind == "plan_update" || update.Kind == "plan_removed" {
+	switch update.Kind {
+	case "plan_update", "plan_removed":
 		bound, ok := boundPlanUpdate(update, obs)
 		if ok {
 			session := obs.GetSession()
 			event.ACP.PlanIdentity = planIdentity(&bound, session.GetHarnessInstance(), session.GetSessionId())
 		}
+	case "subagent_update":
+		event.ACP.Child = rootChildAnnouncement(obs)
 	}
 	return event
+}
+
+// Use the SDK's parsed entries for the preview, but offer an exact source
+// only when it contains no invalid entries. Only an explicit empty array
+// withdraws the previous suggestions.
+func promptSuggestionCount(update *acpprocessor.Update) (count *int, allValid bool) {
+	parsed := update.Value.PromptSuggestionsUpdate
+	var body struct{ Suggestions []json.RawMessage }
+	if update.Disposition != "decoded" || parsed == nil || json.Unmarshal(update.Raw, &body) != nil || body.Suggestions == nil {
+		return nil, false
+	}
+	valid := 0
+	for _, suggestion := range parsed.Suggestions {
+		for _, block := range suggestion.Prompt {
+			if block.Text == nil || strings.TrimSpace(block.Text.Text) != "" {
+				valid++
+				break
+			}
+		}
+	}
+	if valid == 0 && len(body.Suggestions) != 0 {
+		return nil, false
+	}
+	return &valid, valid == len(body.Suggestions)
+}
+
+// A known suggestion with incompatible media must bypass the raw extension
+// preview. Check its discriminator without trusting its payload as a source.
+func isUnparsedPromptSuggestion(ext *model.Extension) bool {
+	switch ext.GetType() {
+	case promptSuggestionsKind:
+		return true
+	case runtime.ACPUpdateParamsSource, runtime.ACPReplaySource, "acp.session_update":
+		var header struct {
+			SessionUpdate string
+			Update        struct{ SessionUpdate string }
+		}
+		return json.Unmarshal(ext.GetData(), &header) == nil &&
+			(header.SessionUpdate == promptSuggestionsKind || header.Update.SessionUpdate == promptSuggestionsKind)
+	default:
+		return false
+	}
+}
+
+func unparsedPromptSuggestion(source string) service.ConsoleEvent {
+	return service.ConsoleEvent{Kind: "output", Text: "[ACP " + promptSuggestionsKind + "]",
+		ACP: acpprocessor.Reference(source, "", promptSuggestionsKind, "")}
+}
+
+func isPromptSuggestionEvent(event service.ConsoleEvent) bool {
+	return event.ACP != nil && event.ACP.Kind == promptSuggestionsKind
+}
+
+// Only captureObservation can supply a fillable suggestion reference. Never
+// attach a generic record cursor to a count-only suggestion preview.
+func attachACPActivityRef(event *service.ConsoleEvent, obs *model.Observation, ref *acpprocessor.Activity, turnID string) {
+	if isPromptSuggestionEvent(*event) {
+		count := event.ACP.ItemCount
+		if ref != nil && ref.Kind == promptSuggestionsKind && ref.Source == "live" &&
+			ref.Cursor != "" && ref.Cursor == obs.GetCursor() && ref.TurnID == obs.GetTurnId() &&
+			count != nil && ref.ItemCount != nil && *count == *ref.ItemCount && ref.Valid() {
+			event.ACP = ref
+		}
+		return
+	}
+	if event.ACP == nil {
+		event.ACP = ref
+	} else if ref != nil {
+		event.ACP.Cursor = ref.Cursor
+	}
+	if event.ACP != nil {
+		event.ACP.TurnID = turnID
+	}
 }
 
 func boundPlanUpdate(update *acpprocessor.Update, obs *model.Observation) (acpprocessor.Update, bool) {
@@ -199,9 +288,16 @@ func acpScopedActivity(obs *model.Observation, source string) (service.ConsoleEv
 	case runtime.ACPChildUpdateSource:
 		event.Text = "Provider child session activity"
 		event.ACP = acpprocessor.Reference(source, obs.GetCursor(), "subagent_update", "")
+		if ext.GetMediaType() == "application/json" && obs.GetSourceRecord() == nil {
+			event.ACP.Child = scopedChildUpdate(obs.GetSession(), ext.GetData())
+		}
 	case runtime.ACPChildPermissionSource:
 		event.Text = "Provider child permission declined by Commander policy"
 		event.ACP = acpprocessor.Reference(source, obs.GetCursor(), "child_permission", "")
+		if ext.GetMediaType() == "application/json" && obs.GetSourceRecord() == nil {
+			params := childFields(ext.GetData(), "sessionId")
+			event.ACP.Child = childActivity(obs.GetSession(), childString(params["sessionId"]), "blocked")
+		}
 	case runtime.ACPCompactionStateSource:
 		var snapshot struct{ CompactionID, Status string }
 		if json.Unmarshal(ext.GetData(), &snapshot) != nil || snapshot.CompactionID == "" {
@@ -221,6 +317,151 @@ func acpScopedActivity(obs *model.Observation, source string) (service.ConsoleEv
 		return service.ConsoleEvent{}, false
 	}
 	return event, true
+}
+
+// A raw replay extension has already been addressed to the root by the SDK.
+// Prefer the original params when present and require their exact root binding.
+func rootChildAnnouncement(obs *model.Observation) *acpprocessor.ChildActivity {
+	ext := obs.GetSourceRecord()
+	if ext == nil {
+		ext = obs.GetExtension()
+	}
+	if ext.GetMediaType() != "application/json" {
+		return nil
+	}
+	switch ext.GetType() {
+	case runtime.ACPUpdateParamsSource:
+		raw, err := acpprocessor.ScopedUpdate(ext.GetData(), obs.GetSession().GetSessionId())
+		if err == nil {
+			return announcedChild(obs.GetSession(), raw, "")
+		}
+	case "subagent_update", runtime.ACPReplaySource:
+		if obs.GetSourceRecord() == nil {
+			return announcedChild(obs.GetSession(), ext.GetData(), "")
+		}
+	}
+	return nil
+}
+
+// The runtime emits these records only for addressed, verified children.
+func scopedChildUpdate(root *model.SessionRef, data []byte) *acpprocessor.ChildActivity {
+	params := childFields(data, "sessionId", "update")
+	parent := childString(params["sessionId"])
+	if parent == root.GetSessionId() || !validChildKey(parent, 4096) {
+		return nil
+	}
+	update := params["update"]
+	fields := childFields(update, "sessionUpdate", "sessionId", "state", "stopReason")
+	switch childString(fields["sessionUpdate"]) {
+	case "subagent_update":
+		return announcedChild(root, update, parent)
+	case "state_update":
+		if state := childState(update); state != "" {
+			return childActivity(root, parent, state)
+		}
+	}
+	return nil
+}
+
+func announcedChild(root *model.SessionRef, raw []byte, parent string) *acpprocessor.ChildActivity {
+	fields := childFields(raw, "sessionUpdate", "sessionId", "state")
+	id := childString(fields["sessionId"])
+	if childString(fields["sessionUpdate"]) != "subagent_update" || id == parent {
+		return nil
+	}
+	state := ""
+	if value := fields["state"]; value != nil {
+		if bytes.Equal(value, []byte("null")) {
+			state = "unset"
+		} else if state = childState(value); state == "" {
+			return nil
+		}
+	}
+	return childActivity(root, id, state)
+}
+
+func childActivity(root *model.SessionRef, child, state string) *acpprocessor.ChildActivity {
+	harness, session := root.GetHarnessInstance(), root.GetSessionId()
+	if child == session || !validChildKey(harness, 256) ||
+		!validChildKey(session, 4096) || !validChildKey(child, 4096) {
+		return nil
+	}
+	sum := sha256.Sum256([]byte("child\x00" + harness + "\x00" + session + "\x00" + child))
+	return &acpprocessor.ChildActivity{ID: hex.EncodeToString(sum[:]), State: state}
+}
+
+func validChildKey(key string, limit int) bool {
+	return utf8.ValidString(key) && validPlanKey(key, limit)
+}
+
+// Read only the evidence fields, rejecting ambiguous duplicate keys and
+// requiring their exact protocol spelling.
+func childFields(raw []byte, names ...string) map[string]json.RawMessage {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return nil
+	}
+	fields := make(map[string]json.RawMessage, len(names))
+	for dec.More() {
+		key, err := dec.Token()
+		var value json.RawMessage
+		if err != nil || dec.Decode(&value) != nil {
+			return nil
+		}
+		for _, name := range names {
+			if key == name {
+				if fields[name] != nil {
+					return nil
+				}
+				fields[name] = value
+			}
+		}
+	}
+	return fields
+}
+
+func childString(raw json.RawMessage) string {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+func childState(raw []byte) string {
+	fields := childFields(raw, "state", "stopReason")
+	if childString(fields["state"]) == "" {
+		return ""
+	}
+	if reason := fields["stopReason"]; reason != nil && reason[0] != '"' && !bytes.Equal(reason, []byte("null")) {
+		return ""
+	}
+	var state acp.StateUpdate
+	if json.Unmarshal(raw, &state) != nil {
+		return ""
+	}
+	switch {
+	case state.Running != nil:
+		return "running"
+	case state.RequiresAction != nil:
+		return "needs_action"
+	case state.Idle != nil:
+		idle := state.Idle
+		switch {
+		case idle.EndTurn != nil:
+			return "completed"
+		case idle.Cancelled != nil:
+			return "stopped"
+		case idle.MaxTokens != nil || idle.MaxTurnRequests != nil || idle.Refusal != nil || idle.Error != nil:
+			return "failed"
+		case idle.None != nil:
+			return "idle"
+		}
+	}
+	return "unknown"
 }
 
 func paramsSource(obs *model.Observation) *model.Extension {
@@ -348,7 +589,7 @@ func idleSourcedEvent(obs *model.Observation, ref *acpprocessor.Activity) servic
 			e = activity
 		} else if decoded, ok := acpprocessor.ExtensionUpdate(ext); ok {
 			e = acpObservationActivity(&decoded, obs, "live")
-		} else if ext.Type == "acp.source_omitted" || ext.Type == "acp.permission_request" {
+		} else if ext.Type == "acp.source_omitted" || ext.Type == "acp.permission_request" || isUnparsedPromptSuggestion(ext) {
 			e = acpExtensionEvent(obs, "live")
 		} else {
 			e = service.ConsoleEvent{Kind: "output", Text: "[Provider event: " + previewText(ext.Type) + "]"}
@@ -356,10 +597,10 @@ func idleSourcedEvent(obs *model.Observation, ref *acpprocessor.Activity) servic
 	default:
 		e = service.ConsoleEvent{Kind: "output", Text: "[Provider session activity]"}
 	}
-	if e.ACP != nil {
-		e.ACP.Cursor, e.ACP.TurnID = ref.Cursor, ref.TurnID
-	} else {
-		e.ACP = ref
+	turnID := obs.GetTurnId()
+	if ref != nil {
+		turnID = ref.TurnID
 	}
+	attachACPActivityRef(&e, obs, ref, turnID)
 	return e
 }

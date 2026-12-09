@@ -155,6 +155,7 @@ func (s *screen) recordDetailed(event service.ConsoleEvent, values *service.Tool
 			if pending := &s.events[i]; pending.TextID == event.TextID && pending.TextOp == "replace" && pending.Kind == event.Kind {
 				s.eventBytes += len(event.Text) - len(pending.Text)
 				pending.Text = event.Text
+				pending.ProviderSignal = event.ProviderSignal
 				if s.batches != nil && s.eventBytes >= 48<<10 {
 					s.queueLocked(nil)
 				}
@@ -488,15 +489,18 @@ func (in *toolInput) UnmarshalJSON(data []byte) error {
 }
 
 type streamEvent struct {
-	Type    string          `json:"type"`
-	Subtype string          `json:"subtype"`
-	IsError bool            `json:"is_error"`
-	Result  string          `json:"result"`
-	Errors  []string        `json:"errors"`
-	Message json.RawMessage `json:"message"`
-	Event   json.RawMessage `json:"event"`
-	Session string          `json:"session_id"`
-	Parent  string          `json:"parent_tool_use_id"`
+	Type           string          `json:"type"`
+	Subtype        string          `json:"subtype"`
+	IsError        bool            `json:"is_error"`
+	Result         string          `json:"result"`
+	Errors         []string        `json:"errors"`
+	Message        json.RawMessage `json:"message"`
+	Event          json.RawMessage `json:"event"`
+	Session        string          `json:"session_id"`
+	Parent         string          `json:"parent_tool_use_id"`
+	APIError       json.RawMessage `json:"isApiErrorMessage"`
+	AssistantError json.RawMessage `json:"error"`
+	ToolResultMeta json.RawMessage `json:"tool_result_meta"`
 }
 
 func messageBlocks(raw json.RawMessage) []contentBlock {
@@ -572,6 +576,8 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 	scan.Buffer(make([]byte, 32*1024), 32*1024*1024)
 	questionCalls := map[string]bool{}
 	statusCalls := map[string]bool{}
+	type hookCall struct{ session, toolID string }
+	reportedHookDenials := map[hookCall]bool{}
 	var final bool
 	// Text shown since the last tool boundary. A turn result that repeats it
 	// is not printed again.
@@ -579,6 +585,7 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 	var lastAssistant string
 	var checkingWorkerStatus bool
 	var failed error
+	var modelFailure *string
 	var partials claudePartialText
 	var jobs claudeJobs
 	defer jobs.finish(s)
@@ -603,6 +610,23 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 			s.recordEvent(service.ConsoleEvent{Kind: "text", Text: t.text, TextID: t.key, TextOp: "replace"})
 		}
 	}
+	showModelFailure := func(t claudeText) string {
+		preview := claudeSignalPreview(t.text, true)
+		if preview != "" && (!t.printed || preview != t.streamed) {
+			s.line(preview)
+		}
+		checkingWorkerStatus = false
+		// The result may repeat the complete assistant block. Keep its text only
+		// for the existing deduplication check; publish just the bounded preview.
+		shownText = append(shownText, t.text)
+		lastAssistant = t.text
+		event := service.ConsoleEvent{Kind: "text", Text: preview, ProviderSignal: service.ProviderModelAPIError}
+		if t.key != "" {
+			event.TextID, event.TextOp = t.key, "replace"
+		}
+		s.recordEvent(event)
+		return preview
+	}
 	for scan.Scan() {
 		var e streamEvent
 		if err := json.Unmarshal(scan.Bytes(), &e); err != nil {
@@ -615,16 +639,32 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 			}
 		}
 		switch e.Type {
-		case "system":
-			jobs.task(e.Subtype, scan.Bytes(), s)
+		case "system", "attachment":
+			if e.Type == "system" {
+				jobs.task(e.Subtype, scan.Bytes(), s)
+			}
+			if hook, ok := claudeHookSignal(scan.Bytes()); ok {
+				s.recordEvent(hook)
+			}
 		case "stream_event":
 			partials.observe(e, showText, streamText)
 		case "assistant":
 			blocks := partials.merge(e, messageBlocks(e.Message))
+			apiError := e.claudeAPIError()
+			failureShown := false
+			var failurePreview string
 			for _, b := range blocks {
 				switch b.Type {
 				case "text":
-					showText(b.claudeText)
+					if apiError {
+						preview := showModelFailure(b.claudeText)
+						if failurePreview == "" {
+							failurePreview = preview
+						}
+						failureShown = true
+					} else {
+						showText(b.claudeText)
+					}
 				case "thinking":
 					claudeThought(scan.Bytes(), b.Thinking, s)
 				case "tool_use":
@@ -669,10 +709,30 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 						&service.ToolDetail{Kind: "tool", Input: string(b.Input.raw)})
 				}
 			}
+			if apiError && !failureShown {
+				addresses := partials.discardMessage(e)
+				if len(addresses) == 0 {
+					showModelFailure(claudeText{})
+				}
+				for _, address := range addresses {
+					showModelFailure(claudeText{key: address})
+				}
+			}
+			if e.Parent == "" {
+				modelFailure = nil
+				if apiError {
+					modelFailure = &failurePreview
+				}
+			}
 		case "user":
 			partials.finish(claudeTextScope{e.Session, e.Parent}, showText)
 			shownText = nil
-			for _, b := range messageBlocks(e.Message) {
+			blocks := messageBlocks(e.Message)
+			var hookDenials map[string]bool
+			if e.Session != "" && e.Parent == "" {
+				hookDenials = claudeHookDenials(e.ToolResultMeta, blocks)
+			}
+			for _, b := range blocks {
 				if b.Type != "tool_result" {
 					continue
 				}
@@ -691,14 +751,29 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 					s.line(previewText(event.TerminalText()))
 					s.recordDetailed(event, values)
 				}
+				call := hookCall{e.Session, b.ToolUseID}
+				if hookDenials[b.ToolUseID] && !reportedHookDenials[call] {
+					reportedHookDenials[call] = true
+					s.recordEvent(service.ConsoleEvent{Kind: "output", ProviderSignal: service.ProviderHookBlocked})
+				}
 			}
 		case "result":
 			partials.finishAll(showText)
 			final = true
 			if e.IsError || (e.Subtype != "" && e.Subtype != "success") {
-				msg := strings.TrimSpace(strings.Join(append(e.Errors, e.Result), " "))
-				if msg == "" {
-					msg = e.Subtype
+				var msg string
+				if modelFailure != nil {
+					// The worker's status can also reach shared views. Do not let this
+					// result envelope republish the full explicit API error.
+					msg = *modelFailure
+					if msg == "" {
+						msg = "model API error"
+					}
+				} else {
+					msg = strings.TrimSpace(strings.Join(append(e.Errors, e.Result), " "))
+					if msg == "" {
+						msg = e.Subtype
+					}
 				}
 				failed = fmt.Errorf("Claude reported: %s", msg)
 			} else if !repeatsShownText(e.Result, shownText) && strings.TrimSpace(e.Result) != strings.TrimSpace(lastAssistant) {

@@ -148,19 +148,28 @@ func (p *acpSourcePublisher) captureObservation(ctx context.Context, obs *model.
 	} else {
 		return nil
 	}
-	if ext := paramsSource(obs); ext.GetType() == runtime.ACPUpdateParamsSource {
+	ext := paramsSource(obs)
+	if ext.GetType() == runtime.ACPUpdateParamsSource {
 		inner, err := acpprocessor.ScopedUpdate(ext.Data, obs.GetSession().GetSessionId())
 		if err != nil {
 			return nil
 		}
 		decoded := acpprocessor.Decode(inner)
 		rich = decoded.Activity("live", cursor)
+		if rich.Kind == promptSuggestionsKind {
+			count, allValid := promptSuggestionCount(&decoded)
+			rich.ItemCount, rich.TurnID = count, obs.GetTurnId()
+			if kind != service.LiveSourcedObservationKind || obs.GetSourceCursor() != cursor || rich.Cursor != cursor ||
+				ext.GetMediaType() != "application/json" || !allValid || !rich.Valid() {
+				return nil
+			}
+		}
 	}
 	update := service.LiveSourceUpdate{
 		Session: service.NativeSession{HarnessInstance: obs.Session.HarnessInstance, SessionID: obs.Session.SessionId},
 		Cursor:  cursor, TurnID: obs.TurnId, Kind: kind,
 	}
-	raw, err := encodeLiveObservation(obs, update.BodyLimit())
+	raw, retained, err := encodeLiveObservation(obs, update.BodyLimit())
 	if err != nil {
 		update.Gap = "Could not encode the adapter's session observation"
 	} else if kind == service.LiveSourcedObservationKind {
@@ -174,6 +183,9 @@ func (p *acpSourcePublisher) captureObservation(ctx context.Context, obs *model.
 		return nil
 	}
 	ref := rich
+	if ref != nil && ref.Kind == promptSuggestionsKind && (err != nil || !retained || len(raw) > update.BodyLimit()) {
+		ref = nil
+	}
 	if ref == nil {
 		ref = acpprocessor.Reference("live", cursor, activityKind, "")
 	}
@@ -181,7 +193,7 @@ func (p *acpSourcePublisher) captureObservation(ctx context.Context, obs *model.
 	return ref
 }
 
-func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, error) {
+func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, bool, error) {
 	source := paramsSource(obs)
 	if source == nil && obs.WireProvenance != nil {
 		source = obs.SourceRecord
@@ -192,12 +204,14 @@ func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, error) {
 	// Retain small wire properties even when the base64 payload alone exceeds
 	// the HTTP record limit. The SDK's binary retention budget is separate.
 	toEncode := obs
+	retained := true
 	if source != nil && len(source.Data) > limit*3/4 {
 		toEncode = omittedSourceObservation(obs, source)
+		retained = false
 	}
 	raw, err := protojson.Marshal(toEncode)
 	if err != nil || len(raw) <= limit {
-		return raw, err
+		return raw, retained, err
 	}
 	// Only an oversized observation needs another serialization. Prefer to
 	// retain the correlated ID and the original payload when extras are large.
@@ -210,7 +224,7 @@ func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, error) {
 			wire.AdditionalFieldsJson, wire.AdditionalFieldsJsonBytes = "", nil
 			raw, err = protojson.Marshal(toEncode)
 			if err != nil || len(raw) <= limit {
-				return raw, err
+				return raw, retained, err
 			}
 		}
 		if size := len(wire.GetIdJson()) + len(wire.IdJsonBytes); size > limit/2 {
@@ -218,7 +232,7 @@ func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, error) {
 			wire.IdJson, wire.IdJsonBytes = nil, nil
 			raw, err = protojson.Marshal(toEncode)
 			if err != nil || len(raw) <= limit {
-				return raw, err
+				return raw, retained, err
 			}
 		}
 	}
@@ -229,9 +243,10 @@ func encodeLiveObservation(obs *model.Observation, limit int) ([]byte, error) {
 			toEncode.Event = &model.Observation_Extension{Extension: toEncode.SourceRecord}
 			toEncode.SourceRecord = nil
 		}
-		return protojson.Marshal(toEncode)
+		raw, err := protojson.Marshal(toEncode)
+		return raw, false, err
 	}
-	return raw, err
+	return raw, retained, err
 }
 
 func omittedSourceObservation(obs *model.Observation, source *model.Extension) *model.Observation {

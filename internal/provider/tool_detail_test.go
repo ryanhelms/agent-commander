@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/service"
 )
 
@@ -111,5 +112,73 @@ func TestLargeDetailsSplitBatches(t *testing.T) {
 	}
 	if len(s.batches) != 2 || len(s.details) != 1 || len(s.details[0].Input) != service.MaxToolDetailField || len(s.details[0].Truncated) != 2 {
 		t.Fatalf("batches %d, pending %d", len(s.batches), len(s.details))
+	}
+}
+
+func TestACPWireToolDetailKeepsExplicitNativeFormNames(t *testing.T) {
+	for _, tc := range []struct{ name, kind, title, want string }{
+		{"ExitPlanMode", "switch_mode", "Approve Plan", "ExitPlanMode"},
+		{"ExitPlanMode", "other", "Other tool", ""},
+		{"", "switch_mode", "ExitPlanMode", ""},
+		{"AskUserQuestion", "other", "Ask questions", "AskUserQuestion"},
+		{"request_user_input", "other", "Request input", "request_user_input"},
+		{"mcp__repo__AskUserQuestion", "other", "Remote tool", ""},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			d := wireToolDetail([]byte(`{"sessionUpdate":"tool_call","toolCallId":"call","name":"` + tc.name +
+				`","kind":"` + tc.kind + `","title":"` + tc.title + `"}`))
+			if d == nil || d.Name != tc.want || d.Title != tc.title {
+				t.Fatalf("wrong wire tool identity: %+v, want name %q", d, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPToolNameProjectionRequiresTheSameCall(t *testing.T) {
+	detail := &service.ToolDetail{Key: "exact", Kind: "tool", Name: "ExitPlanMode", ToolKind: "switch_mode"}
+	for _, tc := range []struct{ id, want string }{{"exact", "ExitPlanMode"}, {"other", "Ordinary title"}} {
+		event := service.ConsoleEvent{Kind: "tool_update", ToolID: tc.id, Name: "Ordinary title", Text: "Progress"}
+		projectACPToolName(&event, detail)
+		if event.Name != tc.want || event.Kind != "tool_update" || event.Text != "Progress" {
+			t.Fatalf("unexpected tool event projection: %+v", event)
+		}
+	}
+}
+
+func TestACPToolNameProjectionKeepsRawAndReplayIdentitiesSeparate(t *testing.T) {
+	long := strings.Repeat("provider-tool-id-", 32)
+	reserved := consoleToolID(long) // A provider can send these same bytes as its raw ID.
+	for _, tc := range []struct{ name, raw, other string }{
+		{"long", long, reserved},
+		{"reserved prefix", reserved, long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"sessionUpdate":"tool_call","toolCallId":"` + tc.raw + `","name":"ExitPlanMode","kind":"switch_mode","title":"Review"}`)
+			detail := wireToolDetail(raw)
+			update := acpprocessor.Decode(raw)
+			for _, scenario := range []struct {
+				name, id, want string
+				replay, linked bool
+			}{
+				{"live same", tc.raw, "ExitPlanMode", false, false},
+				{"live other", tc.other, "Review", false, false},
+				{"replay same", consoleToolID(tc.raw), "ExitPlanMode", true, true},
+				{"replay other", consoleToolID(tc.other), "Review", true, false},
+			} {
+				t.Run(scenario.name, func(t *testing.T) {
+					event := service.ConsoleEvent{Kind: "tool_call", ToolID: scenario.id, Name: "Review"}
+					if scenario.replay {
+						if linked := linkReplaySource(&event, &update, "exact-source"); linked != scenario.linked {
+							t.Fatalf("replay linked = %t, want %t", linked, scenario.linked)
+						}
+					} else {
+						projectACPToolName(&event, detail)
+					}
+					if event.Name != scenario.want || event.ToolID != scenario.id {
+						t.Fatalf("projection name = %q and key = %q, want %q and %q", event.Name, event.ToolID, scenario.want, scenario.id)
+					}
+				})
+			}
+		})
 	}
 }

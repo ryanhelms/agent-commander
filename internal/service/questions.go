@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,6 +22,8 @@ type Question struct {
 	Choices  []QuestionChoice `json:"choices,omitempty"`
 	// The normalized console tool ID supplied by this provider permission.
 	ProviderToolCallID string `json:"provider_tool_call_id,omitempty"`
+	// The exact plan Markdown hash from this permission, if the provider supplied a plan.
+	ProviderPlanDigest string `json:"provider_plan_digest,omitempty"`
 	// Kind is absent for a question or a provider permission, and
 	// tool_approval for a write tool call waiting for the local owner.
 	Kind string `json:"kind,omitempty"`
@@ -59,6 +63,7 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 		ProviderTurn       string           `json:"provider_turn,omitempty"`
 		ProviderRequest    string           `json:"provider_request,omitempty"`
 		ProviderToolCallID string           `json:"provider_tool_call_id,omitempty"`
+		ProviderPlanDigest string           `json:"provider_plan_digest,omitempty"`
 	}
 	if err := decode(req, &in); err != nil {
 		return outcome{}, err
@@ -69,12 +74,27 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 	if err := validateChoices(in.Choices); err != nil {
 		return outcome{}, err
 	}
-	key, intent, target, err := s.receipt(req, actor, in)
+	if in.ProviderPlanDigest != "" && !validProviderPlanDigest(in.ProviderPlanDigest) {
+		return outcome{}, bad("invalid provider plan digest")
+	}
+	// Rendering metadata is absent from the receipt so existing receipts
+	// keep their identity. A learned digest is immutable on that question.
+	receiptInput := in
+	receiptInput.ProviderPlanDigest = ""
+	receiptInput.Choices = slices.Clone(in.Choices)
+	for i := range in.Choices {
+		receiptInput.Choices[i].Kind = ""
+		in.Choices[i].Kind = PermissionChoiceKind(in.Choices[i].Kind)
+	}
+	key, intent, target, err := s.receipt(req, actor, receiptInput)
 	if err != nil {
 		return outcome{}, err
 	}
 	if target != "" {
 		_, q := s.question(target)
+		if q != nil && q.ProviderPlanDigest != "" && q.ProviderPlanDigest != in.ProviderPlanDigest {
+			return outcome{}, conflict("provider plan changed for this permission")
+		}
 		return read(q), nil
 	}
 	sessionPermission := in.ProviderTurn == ACPSessionPermissionScope && w.PeerCapabilities != nil &&
@@ -100,6 +120,9 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 		if len(in.ProviderToolCallID) <= 256 {
 			q.ProviderToolCallID = in.ProviderToolCallID
 		}
+		if w.NativeSession != nil && q.ProviderToolCallID != "" {
+			q.ProviderPlanDigest = in.ProviderPlanDigest
+		}
 		if s.needsYouState().Permissions == nil {
 			s.needsYouState().Permissions = make(map[string]providerPermission)
 		}
@@ -109,6 +132,15 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 	s.remember(key, intent, q.ID)
 	return outcome{body: q, code: 201, mutated: true}, nil
 }
+
+func validProviderPlanDigest(value string) bool {
+	if len(value) != hex.EncodedLen(sha256.Size) || value != strings.ToLower(value) {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
 func (s *service) getQuestion(req *http.Request, actor string) (outcome, error) {
 	_, q := s.question(req.PathValue("qid"))
 	if q == nil || q.WorkerID != req.PathValue("worker") {

@@ -3,6 +3,8 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -201,7 +203,8 @@ for await (const line of createInterface({input:process.stdin})) {
       }
       prompt = message;
       emit({id:'permission',method:'session/request_permission',params:{sessionId,
-        toolCall:{toolCallId:'check',title:'Allow fixture check?',rawInput:{marker:'permission-source-only'}},
+        toolCall:{toolCallId:'check',name:'ExitPlanMode',kind:'switch_mode',title:'Allow fixture check?',
+          rawInput:{plan:'  # Plan café\n\nVerify the fixture.\n',marker:'permission-source-only'}},
         options:[{optionId:'once',name:'Allow once',kind:'allow_once'},
           {optionId:'always',name:'Remember my answer',kind:'allow_always'}],
         _meta:{providerRevision:'permission-v3'}}});
@@ -272,11 +275,15 @@ for await (const line of createInterface({input:process.stdin})) {
 			t.Fatalf("registered ACP launch failed: %s\n%s", worker.Error, worker.Output)
 		}
 		if !replied && len(run.Requests) == 1 {
-			if choices := run.Requests[0].Choices; len(choices) != 1 || choices[0].ID != "once" {
+			if choices := run.Requests[0].Choices; len(choices) != 1 || choices[0].ID != "once" || choices[0].Kind != "allow_once" {
 				t.Fatalf("wrong actionable permission choices: %+v", choices)
 			}
 			if got := run.Requests[0].ProviderToolCallID; got != "check" {
 				t.Fatalf("wrong permission tool call: %q", got)
+			}
+			wantDigest := sha256.Sum256([]byte("  # Plan café\n\nVerify the fixture.\n"))
+			if got := run.Requests[0].ProviderPlanDigest; got != hex.EncodeToString(wantDigest[:]) {
+				t.Fatalf("wrong exact permission plan digest: %q", got)
 			}
 			var mediaWorker service.Worker
 			if err := client.request("POST", "/v1/runs/"+run.ID+"/workers", map[string]string{
