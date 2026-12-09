@@ -7,9 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"agentcommander/internal/localapi"
@@ -112,43 +112,44 @@ func initializeLegacyResume(ctx context.Context, j job, dir, sessionID string) e
 	if err != nil {
 		return err
 	}
+	defer cmd.Close()
 	const requestID = "commander-native-resume"
-	cmd.Args = append(cmd.Args, "--resume", sessionID, "--input-format", "stream-json")
-	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"` + requestID + `","request":{"subtype":"initialize"}}` + "\n")
-	out, err := cmd.StdoutPipe()
-	if err != nil {
+	if err := cmd.SetArguments(append(cmd.Arguments(), "--resume", sessionID, "--input-format", "stream-json")); err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := cmd.SetInputBytes([]byte(`{"type":"control_request","request_id":"` + requestID + `","request":{"subtype":"initialize"}}` + "\n")); err != nil {
 		return err
 	}
-	scan := bufio.NewScanner(out)
-	scan.Buffer(make([]byte, 32<<10), 4<<20)
 	confirmed, wrongSession := false, false
-	for scan.Scan() {
-		var frame struct {
-			streamEvent
-			Response struct {
-				Subtype   string
-				RequestID string `json:"request_id"`
+	err = cmd.runOutput(func(out io.Reader) error {
+		scan := bufio.NewScanner(out)
+		scan.Buffer(make([]byte, 32<<10), 4<<20)
+		for scan.Scan() {
+			var frame struct {
+				streamEvent
+				Response struct {
+					Subtype   string
+					RequestID string `json:"request_id"`
+				}
+			}
+			if json.Unmarshal(scan.Bytes(), &frame) != nil || (frame.Session != "" && frame.Session != sessionID) {
+				wrongSession = true
+				break
+			}
+			if frame.Type == "control_response" && frame.Response.RequestID == requestID && frame.Response.Subtype == "success" {
+				confirmed = true
+			}
+			if frame.IsError {
+				wrongSession = true
+				break
 			}
 		}
-		if json.Unmarshal(scan.Bytes(), &frame) != nil || (frame.Session != "" && frame.Session != sessionID) {
-			wrongSession = true
-			break
+		if wrongSession || scan.Err() != nil {
+			cancel()
 		}
-		if frame.Type == "control_response" && frame.Response.RequestID == requestID && frame.Response.Subtype == "success" {
-			confirmed = true
-		}
-		if frame.IsError {
-			wrongSession = true
-			break
-		}
-	}
-	if wrongSession || scan.Err() != nil {
-		cancel()
-	}
-	if err := cmd.Wait(); err != nil || wrongSession || scan.Err() != nil || !confirmed {
+		return scan.Err()
+	}, nil)
+	if err != nil || wrongSession || !confirmed {
 		return errors.New("Claude could not initialize the exact saved session with native --resume")
 	}
 	return nil

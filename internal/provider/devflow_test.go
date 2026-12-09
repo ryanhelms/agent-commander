@@ -204,20 +204,18 @@ func TestCoordinatorAllowlistAndPrivateBinding(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		worker := service.LaunchSpec{Role: tc.role, Path: dir, ID: "test-actor", RunID: "test-run", Token: "worker-only"}
-		cmd, err := agentCommand(t.Context(), job{Worker: worker, FocusedProof: tc.focused, Socket: "/private/service.sock", DevflowUI: tc.path, Executable: "/agentctl", Claude: "/claude"}, dir)
+		cmd, err := agentCommand(t.Context(), job{Worker: worker, FocusedProof: tc.focused, Socket: "/private/service.sock", DevflowUI: tc.path, Executable: "/agentctl", Claude: captureAgentExecutable(t)}, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		t.Cleanup(func() { _ = cmd.Close() })
+		data := readAgentConfigFromChild(t, cmd, dir)
 		var conf mcpConfig
 		if err = json.Unmarshal(data, &conf); err != nil {
 			t.Fatal(err)
 		}
 		companion, configured := conf.Servers["devflow"]
-		if configured != tc.active || (tc.active && len(conf.Servers) != 2) || (!tc.active && len(conf.Servers) != 1) || cmd.Dir != dir {
+		if configured != tc.active || (tc.active && len(conf.Servers) != 2) || (!tc.active && len(conf.Servers) != 1) {
 			t.Fatalf("%s: unexpected servers or target checkout", tc.role)
 		}
 		wantEnv := map[string]string{
@@ -230,12 +228,12 @@ func TestCoordinatorAllowlistAndPrivateBinding(t *testing.T) {
 		if conf.Servers["commander"].Env["AGENT_COMMANDER_TOKEN"] != worker.Token {
 			t.Fatal("Commander lost its scoped worker binding")
 		}
-		allowedIndex := slices.Index(cmd.Args, "--allowedTools")
-		if allowedIndex == -1 || !slices.Contains(cmd.Args, "--strict-mcp-config") || !slices.Contains(cmd.Args, "dontAsk") {
+		allowedIndex := slices.Index(cmd.Arguments(), "--allowedTools")
+		if allowedIndex == -1 || !slices.Contains(cmd.Arguments(), "--strict-mcp-config") || !slices.Contains(cmd.Arguments(), "dontAsk") {
 			t.Fatal("runner lost strict tool permissions")
 		}
 		var devflow []string
-		for _, name := range strings.Split(cmd.Args[allowedIndex+1], ",") {
+		for _, name := range strings.Split(cmd.Arguments()[allowedIndex+1], ",") {
 			if strings.HasPrefix(name, "mcp__devflow") {
 				devflow = append(devflow, name)
 			}
