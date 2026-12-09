@@ -334,7 +334,7 @@ struct CommanderCall: Equatable {
         case .send, .integrate, .networkSubmit, .networkReceipt:
             if let state = operationState { return CommanderActivityStatus(operation: state) }
             return self.tool == .networkReceipt ? .complete : .accepted
-        case .delegate, .interrupt, .stopWorker:
+        case .delegate, .delegateProtected, .interrupt, .stopWorker:
             return .accepted
         default:
             return .complete
@@ -347,7 +347,7 @@ struct CommanderCall: Equatable {
     var argumentSummary: String? {
         let summary: String?
         switch tool {
-        case .delegate:
+        case .delegate, .delegateProtected:
             summary = Self.join(argument("name") ?? plainDetail, argument("kind"), argument("host").map { "on \($0)" })
         case .ask:
             summary = question.map(Self.quote)
@@ -399,6 +399,10 @@ struct CommanderCall: Equatable {
         switch tool {
         case .delegate:
             return Self.join(field("name"), field("id").map(Self.worker), field("state"))
+        case .delegateProtected:
+            // Only the state the service reported. The response is not read as a worker's
+            // record: a protected request does not prove that a worker started.
+            return field("status") ?? field("state")
         case .ask:
             return requestID.map(Self.request)
         case .wait, .reconcileReply:

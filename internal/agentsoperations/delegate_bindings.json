@@ -124,5 +124,36 @@
   "mcp_roles": [
     "coordinator",
     "worker"
-  ]
+  ],
+  "protected": {
+    "cli_name": "delegate-protected",
+    "mcp_name": "commander_delegate_protected",
+    "mcp_description": "Request protected delegation. The service may report that protected execution is unavailable.",
+    "route_suffix": "/delegations-v2",
+    "operation": {
+      "id": "commander.agents.delegate",
+      "version": 2,
+      "description": "Request protected delegation; the service may report that protected execution is unavailable.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "name", "task"],
+        "properties": {
+          "run_id": {"type": "string", "minLength": 1, "description": "A valid local API identifier segment: not dot or dot-dot and no slash, backslash, question mark, hash, or percent."},
+          "parent_id": {"type": "string"},
+          "name": {"type": "string", "minLength": 1, "description": "Must contain a non-whitespace character after Unicode whitespace trimming."},
+          "task": {"type": "string", "minLength": 1, "description": "Must contain a non-whitespace character after Unicode whitespace trimming."},
+          "client": {"type": "string", "description": "requested client"},
+          "host": {"type": "string", "description": "requested host"},
+          "kind": {"type": "string", "description": "research, review, or coding", "enum": ["", "research", "review", "coding"]},
+          "idempotency_key": {"type": "string", "description": "Request idempotency key; at most 256 UTF-8 bytes. Empty is omitted."}
+        }
+      },
+      "result_schema": {"type": "object"},
+      "error_schema": {"type": "object"},
+      "authority": {"action": "agent.delegate"},
+      "retry": "none",
+      "progress": "none"
+    }
+  }
 }
