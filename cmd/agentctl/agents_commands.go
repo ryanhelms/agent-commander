@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
@@ -45,6 +48,11 @@ var runCommand = command{
   agentctl run [--open] [--client ID] --cwd TASK
                                          Start in the calling directory`,
 	call: func(args []string) (apiCall, error) {
+		for _, arg := range args {
+			if !utf8.ValidString(arg) {
+				return apiCall{}, errInvalidArgs
+			}
+		}
 		args, destination := cockpitLaunchArgs(args)
 		client := "claude"
 		runArgs := args[1:]
@@ -65,6 +73,9 @@ var runCommand = command{
 		if err != nil {
 			return apiCall{}, err
 		}
+		if !utf8.ValidString(dir) {
+			return apiCall{}, errors.New("project path is not valid UTF-8")
+		}
 		info, err := os.Stat(dir)
 		if err != nil {
 			return apiCall{}, err
@@ -80,14 +91,30 @@ var projectCommand = command{
 	name: "project",
 	usage: `  agentctl project open [--open] [DIRECTORY]
                                          Register a project (defaults to the calling directory)
-  agentctl project list                  List registered projects`,
+  agentctl project list [--workspace WORKSPACE_ID]
+                                         List registered projects
+  agentctl project run [--open] [--client ID] PROJECT_ID TASK
+                                         Start in a registered project
+  agentctl project root get PROJECT HOST
+  agentctl project root set PROJECT HOST ROOT
+                                         Read or set a host's project root`,
 	call: func(args []string) (apiCall, error) {
+		if len(args) >= 2 && args[1] == "run" {
+			return projectRunCall(args[2:])
+		}
 		args, destination := cockpitLaunchArgs(args)
 		method, path, input, err := projectOperation(args[1:])
 		if err != nil {
 			return apiCall{}, err
 		}
-		return withCockpit(apiCall{method: method, path: path, input: input}, destination), nil
+		call := apiCall{method: method, path: path, input: input}
+		if len(args) == 4 && args[1] == "list" && args[2] == "--workspace" {
+			workspace := args[3]
+			call.validateResponse = func(raw json.RawMessage) error {
+				return validateScopedListResponse(raw, "projects", "workspace_id", workspace)
+			}
+		}
+		return withCockpit(call, destination), nil
 	},
 }
 
@@ -103,12 +130,21 @@ func withCockpit(call apiCall, destination string) apiCall {
 
 var listCommand = command{
 	name:  "list",
-	usage: "  agentctl list                          List runs",
+	usage: "  agentctl list [--project PROJECT_ID]   List runs",
 	call: func(args []string) (apiCall, error) {
-		if len(args) != 1 {
+		if len(args) == 1 {
+			return apiCall{method: "GET", path: "/v1/runs"}, nil
+		}
+		if len(args) != 3 || args[1] != "--project" || !utf8.ValidString(args[2]) || strings.TrimSpace(args[2]) != args[2] || strings.ContainsFunc(args[2], unicode.IsControl) {
 			return apiCall{}, errInvalidArgs
 		}
-		return apiCall{method: "GET", path: "/v1/runs"}, nil
+		if _, err := localapi.Segment(args[2]); err != nil {
+			return apiCall{}, err
+		}
+		project := args[2]
+		return apiCall{method: "GET", path: "/v1/runs?" + url.Values{"project_id": {project}}.Encode(), validateResponse: func(raw json.RawMessage) error {
+			return validateScopedListResponse(raw, "runs", "project_id", project)
+		}}, nil
 	},
 }
 
@@ -265,6 +301,42 @@ var delegateCodingCommand = command{
                                          Create an isolated coding worker`,
 	call:    delegateCall,
 	options: delegateOptionDiscovery,
+}
+
+var delegateProtectedCommand = command{
+	name: agentsoperations.ProtectedDelegateCLIName,
+	usage: `  agentctl delegate-protected [--client ID] [--host HOST] [--kind KIND] [--idempotency-key KEY] RUN PARENT NAME TASK
+                                         Request protected delegation`,
+	options: delegateOptionDiscovery,
+	call: func(args []string) (apiCall, error) {
+		for _, arg := range args {
+			if !utf8.ValidString(arg) {
+				return apiCall{}, errors.New("protected delegation arguments must be valid UTF-8")
+			}
+		}
+		options, values, err := delegateFlagSet(args[0])
+		if err != nil {
+			return apiCall{}, err
+		}
+		if err := options.Parse(args[1:]); err != nil {
+			return apiCall{}, errInvalidArgs
+		}
+		positional := append([]string{args[0]}, options.Args()...)
+		id, err := runID(positional)
+		if err != nil {
+			return apiCall{}, err
+		}
+		if len(positional) < 5 {
+			return apiCall{}, errInvalidArgs
+		}
+		input := agentsoperations.DelegateCLIInput(positional[3], strings.Join(positional[4:], " "), values)
+		request, err := agentsoperations.ProtectedDelegateBody(positional[2], input)
+		if err != nil {
+			return apiCall{}, err
+		}
+		refusal := agentsoperations.ProtectedDelegateRefusal()
+		return apiCall{method: "POST", path: "/v1/runs/" + id + agentsoperations.ProtectedDelegateRouteSuffix, input: request, once: true, validateResponse: agentsoperations.ValidateProtectedDelegateResponse, refusal: &refusal}, nil
+	},
 }
 
 var sessionCommand = command{

@@ -1,0 +1,6 @@
+{
+  "contract_version": 1,
+  "id": "example.github",
+  "name": "GitHub",
+  "capabilities": ["resolve_identity", "read_metadata", "list_change_requests"]
+}

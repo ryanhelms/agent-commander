@@ -708,6 +708,15 @@ enum ActivityWords {
                            "Delegated to a new worker", "Couldn't start a worker",
                            one: "delegated to a new worker", many: "delegated to %d workers",
                            named: name.map { "delegated to " + $0 }, tag: liveTag())
+        case .delegateProtected:
+            // Says what was asked, never that a protected worker started: the service may
+            // answer that protected execution is unavailable. The name is the one asked for.
+            let name = argument("name") ?? call.plainDetail
+            return wording("Requesting a protected worker",
+                           name.map { ActivitySentence(.text("Asked for a protected worker, "), .strong($0)) },
+                           "Asked for a protected worker", "Protected worker request failed",
+                           one: "asked for a protected worker", many: "asked for %d protected workers",
+                           named: name.map { "asked for protected worker " + $0 }, tag: liveTag())
         case .ask:
             let question = call.question ?? argument("question")
             let short = call.requestID.map { "Asked a question (request \(Identifier.short($0)))" }

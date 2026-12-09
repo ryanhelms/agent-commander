@@ -83,28 +83,30 @@ const (
 // 5.14 and the MQTT panel of item 3.14.
 var features = map[string]bool{
 	"agents": true, "needs-you": true, "hosts": true, "network": true, "people": true,
-	"teams": true, "harnesses": true, "plugins": true, "appearance": true, "settings": true, "inbox": true,
+	"teams": true, "workspaces": true, "repositories": true, "harnesses": true, "plugins": true, "appearance": true, "settings": true, "inbox": true,
 	"linear": true, "companions": true, "core-tools": true, "operations": true, "mqtt": true,
 }
 
 // featureItems maps a feature to the item that moves it: app half, service half.
 var featureItems = map[string][2]string{
-	"agents":     {"5.2", "5.3"},
-	"needs-you":  {"5.4", "5.5"},
-	"network":    {"5.6", "5.7"},
-	"people":     {"5.8", "5.8"},
-	"teams":      {"5.9", "5.10"},
-	"hosts":      {"5.11", "5.12"},
-	"plugins":    {"5.13", "5.13"},
-	"settings":   {"5.13", "5.13"},
-	"appearance": {"5.13", "5.13"},
-	"linear":     {"5.14", "5.14"},
-	"companions": {"5.14", "5.14"},
-	"core-tools": {"5.14", "5.14"},
-	"operations": {"5.14", "5.14"},
-	"harnesses":  {"harnesses", "harnesses"},
-	"inbox":      {"inbox", "inbox"},
-	"mqtt":       {"3.14", "3.14"},
+	"agents":       {"5.2", "5.3"},
+	"needs-you":    {"5.4", "5.5"},
+	"network":      {"5.6", "5.7"},
+	"people":       {"5.8", "5.8"},
+	"teams":        {"5.9", "5.10"},
+	"workspaces":   {"workspaces", "workspaces"},
+	"repositories": {"repositories", "repositories"},
+	"hosts":        {"5.11", "5.12"},
+	"plugins":      {"5.13", "5.13"},
+	"settings":     {"5.13", "5.13"},
+	"appearance":   {"5.13", "5.13"},
+	"linear":       {"5.14", "5.14"},
+	"companions":   {"5.14", "5.14"},
+	"core-tools":   {"5.14", "5.14"},
+	"operations":   {"5.14", "5.14"},
+	"harnesses":    {"harnesses", "harnesses"},
+	"inbox":        {"inbox", "inbox"},
+	"mqtt":         {"3.14", "3.14"},
 }
 
 // serviceClientFiles assigns the app's shared owner transports to plan item 5.16.

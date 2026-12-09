@@ -688,8 +688,8 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	})
 	if verify == nil && !workspace && a.needsApproval(c) {
 		req := actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: payload}
-		if errors.Is(actions.CheckBudget(a.localConfig(s), req), actions.ErrBudgetExhausted) {
-			return a.finish(ctx, s, l, p, nil, "budget_exhausted", "")
+		if err := actions.CheckBudget(a.localConfig(s), req); err != nil {
+			return a.finish(ctx, s, l, p, nil, actions.FailureCode(err), "")
 		}
 		a.queueApproval(p)
 		return nil

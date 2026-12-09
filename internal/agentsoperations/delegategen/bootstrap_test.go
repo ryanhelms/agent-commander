@@ -12,12 +12,15 @@ import (
 func TestDelegationBootstrapWithoutGeneratedOutput(t *testing.T) {
 	root := filepath.Clean("../../..")
 	temp := t.TempDir()
-	for _, dir := range []string{"internal/argumentdigest", "internal/agentsoperations/delegategen", "plugin-api/delegategen"} {
+	for _, dir := range []string{"multiplayer/hostkit/argumentdigest", "internal/agentsoperations/delegategen", "plugin-api/delegategen"} {
 		if err := os.CopyFS(filepath.Join(temp, dir), os.DirFS(filepath.Join(root, dir))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(temp, "go.mod"), []byte("module agentcommander\n\ngo 1.25.0\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(temp, "go.mod"), []byte("module agentcommander\n\ngo 1.25.0\n\nrequire agentcommander.network/hostkit v0.0.0\n\nreplace agentcommander.network/hostkit => ./multiplayer/hostkit\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(temp, "multiplayer/hostkit/go.mod"), []byte("module agentcommander.network/hostkit\n\ngo 1.25.0\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	source, err := os.ReadFile(filepath.Join(root, Source))

@@ -41,6 +41,9 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	}
 	s.repairAgentsState()
 	s.pluginState = pluginstate.Open(filepath.Join(stateDir, pluginstate.DirName))
+	if err := s.startWorkspaces(); err != nil {
+		return nil, err
+	}
 	// Coordinators that outlived a service restart keep the tools bound now.
 	for coordinator := range s.activeToolUsers() {
 		binding.pin(coordinator)
@@ -101,6 +104,7 @@ func systemContributionProblems(snapshot pluginapi.ContributionSnapshot) map[str
 func (s *service) registerBuiltInState(launcher Launcher) {
 	s.registerCredentials()
 	s.registerAgentsState(launcher)
+	s.registerWorkspacesState()
 	s.registerNeedsYouState()
 	s.registerTeamsState()
 }
@@ -124,6 +128,7 @@ func (s *service) resumeSystemPlugins() {
 func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry, operations *operationRoutes) {
 	s.registerHarnessRoutes(mux, stateDir, launcher, registry)
 	s.registerAgentRoutes(mux, operations)
+	s.registerWorkspaceRoutes(mux, operations)
 	s.registerNetworkRoutes(mux)
 	s.registerTeamRoutes(mux)
 	s.registerHostRoutes(mux)
@@ -139,9 +144,11 @@ func registerSystemPluginPoints(registry *contributions.Registry) error {
 	var failed []error
 	for _, register := range []func(*contributions.Registry) error{
 		registerOperationPoints,
+		registerWorkspaceOperations,
 		registerHarnessesPlugin,
 		registerAgentsPoints,
 		registerNeedsYouPoints,
+		registerRepositoryPoints,
 		registerTeamsPoints,
 		registerLinearPlugin,
 		registerShellPoints,

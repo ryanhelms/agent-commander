@@ -1,14 +1,13 @@
 package actions
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
+
+	"agentcommander.network/hostkit/github"
 )
 
 func safeToken(token string) bool {
@@ -51,54 +50,33 @@ func issueAction(ctx context.Context, cfg Config, r Resource, action string, pay
 	if e != nil || !safeToken(token) {
 		return nil, ErrUnavailable
 	}
-	base := "https://api.github.com"
+	client := github.New()
 	if cfg.testGitHub != "" {
-		base = cfg.testGitHub
+		client, e = github.NewLoopbackFixture(cfg.testGitHub)
+		if e != nil {
+			return nil, ErrInvalid
+		}
 	}
-	endpoint := base + "/repos/" + r.Repository + "/issues"
+	endpoint := "/repos/" + r.Repository + "/issues"
 	if in.Number > 0 {
 		endpoint += fmt.Sprintf("/%d", in.Number)
 	} else {
 		endpoint += "?state=open&per_page=20"
 	}
-	client := http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	call := func(method, target string, body any) ([]byte, error) {
-		var input []byte
-		if body != nil {
-			input, _ = json.Marshal(body)
-		}
-		req, e := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(input))
-		if e != nil {
+		raw, err := client.Request(ctx, token, method, target, body)
+		switch err {
+		case github.ErrInvalid:
 			return nil, ErrInvalid
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		res, e := client.Do(req)
-		if e != nil {
-			if method != http.MethodGet {
-				return nil, ErrUncertain
-			}
-			return nil, ErrUnavailable
-		}
-		defer res.Body.Close()
-		if res.StatusCode < 200 || res.StatusCode >= 300 {
-			if method != "GET" && res.StatusCode >= 500 {
-				return nil, ErrUncertain
-			}
+		case github.ErrDenied:
 			return nil, ErrDenied
-		}
-		raw, e := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
-		if e != nil || len(raw) > 1<<20 {
-			if method != "GET" {
-				return nil, ErrUncertain
-			}
+		case github.ErrUnavailable:
 			return nil, ErrUnavailable
+		case github.ErrUncertain:
+			return nil, ErrUncertain
+		default:
+			return raw, err
 		}
-		return raw, nil
 	}
 	raw, e := call(http.MethodGet, endpoint, nil)
 	if e != nil {

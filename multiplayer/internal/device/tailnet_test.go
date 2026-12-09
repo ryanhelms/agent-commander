@@ -18,7 +18,6 @@ import (
 //	status.json    printed by `status --json`; status.exit makes it exit 1
 //	after-login.json  copied over status.json by `login`
 //	args           one line of arguments per call
-//	keyfile        `login --auth-key file:P` copies P here and records whether P existed
 //	whois-IP.json  printed by `whois --json IP`; missing means no such node
 const fakeTailscale = `#!/bin/sh
 D="$(dirname "$0")"
@@ -32,18 +31,11 @@ status)
   [ -f "$D/status.exit" ] && exit 1
   exit 0 ;;
 login)
-  prev=""
-  for a in "$@"; do
-    if [ "$prev" = "--auth-key" ]; then
-      p="${a#file:}"
-      cat "$p" > "$D/keyfile"
-      echo "$p" > "$D/keypath"
-    fi
-    prev="$a"
-  done
-  [ -f "$D/login.fail" ] && { echo "backend error: invalid key" >&2; exit 1; }
+  if [ -f "$D/login.barrier" ]; then
+    IFS= read -r helper < "$D/helper-bin"
+    exec "$helper" -test.run=^TestTailnetBrowserBarrierHelper$ -- commander-tailnet-browser-barrier "$D"
+  fi
   [ -f "$D/after-login.json" ] && cp "$D/after-login.json" "$D/status.json"
-  [ -f "$D/login.block" ] && sleep 1
   exit 0 ;;
 esac
 echo "unknown command $1" >&2
@@ -112,12 +104,17 @@ func (b *browserLog) open(u string) error {
 
 func tailnetManager(t *testing.T, cli string, browser *browserLog) *Manager {
 	t.Helper()
+	return tailnetManagerWithContext(t, context.Background(), cli, browser)
+}
+
+func tailnetManagerWithContext(t *testing.T, ctx context.Context, cli string, browser *browserLog) *Manager {
+	t.Helper()
 	dir := t.TempDir()
 	open := func(string) error { return nil }
 	if browser != nil {
 		open = browser.open
 	}
-	m, err := NewManager(context.Background(), ManagerConfig{
+	m, err := NewManager(ctx, ManagerConfig{
 		Dir: filepath.Join(dir, "state"), CommanderSocket: filepath.Join(dir, "commander.sock"),
 		Secrets: func(relay string) (devicekeys.Store, error) {
 			return devicekeys.Directory(filepath.Join(dir, "secrets", key(relay)))
@@ -249,7 +246,7 @@ func TestTailnetJoinValidation(t *testing.T) {
 	}
 
 	f.write(t, "status.json", runningStatus)
-	_, e := call(t, h, "tailnet-join", map[string]any{"loginServer": "https://hs.example.test", "authKey": "tskey-secret"})
+	_, e := call(t, h, "tailnet-join", map[string]any{"loginServer": "https://hs.example.test"})
 	if !strings.Contains(e, "already on tailnet adag") {
 		t.Fatalf("join while running: %q", e)
 	}
@@ -258,62 +255,91 @@ func TestTailnetJoinValidation(t *testing.T) {
 	}
 }
 
-func TestTailnetJoinWithAuthKey(t *testing.T) {
-	const secret = "tskey-auth-k1234-SECRETVALUE"
-	f := newFakeCLI(t, needsLoginStatus)
-	f.write(t, "after-login.json", runningStatus)
-	m := tailnetManager(t, f.path, nil)
-	data, e := call(t, m.Handler(), "tailnet-join", map[string]any{
-		"loginServer": "https://hs.example.test", "authKey": secret, "hostname": "ryan-mac",
-	})
-	if e != "" {
-		t.Fatal(e)
+// The child is the test executable itself, selected explicitly by the fake
+// CLI. Its release file lives only in the test-owned fixture directory.
+func TestTailnetBrowserBarrierHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 3 || args[len(args)-2] != "commander-tailnet-browser-barrier" {
+		return
 	}
-	var st TailnetStatus
-	json.Unmarshal(data, &st)
-	if !st.Running || st.Tailnet != "adag" {
-		t.Fatalf("status after join: %+v", st)
+	dir := args[len(args)-1]
+	status, err := os.ReadFile(filepath.Join(dir, "after-login.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	args := f.read("args")
-	if strings.Contains(args, secret) {
-		t.Fatalf("auth key passed in argv: %q", args)
+	if err := os.WriteFile(filepath.Join(dir, "status.json"), status, 0600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(args, "login --login-server https://hs.example.test --hostname ryan-mac --auth-key file:") {
-		t.Fatalf("login args: %q", args)
+	if err := os.WriteFile(filepath.Join(dir, "login.entered"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
-	if f.read("keyfile") != secret {
-		t.Fatalf("CLI read %q from the key file", f.read("keyfile"))
-	}
-	path := strings.TrimSpace(f.read("keypath"))
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("key file %s left behind: %v", path, err)
-	}
-	if m.tailnet.pending {
-		t.Fatal("login still marked pending")
-	}
-}
-
-func TestTailnetJoinAuthKeyFailureRemovesKey(t *testing.T) {
-	f := newFakeCLI(t, needsLoginStatus)
-	f.write(t, "login.fail", "")
-	m := tailnetManager(t, f.path, nil)
-	_, e := call(t, m.Handler(), "tailnet-join", map[string]any{"loginServer": "https://hs.example.test", "authKey": "tskey-bad"})
-	if !strings.Contains(e, "invalid key") || strings.Contains(e, "tskey-bad") {
-		t.Fatalf("join error: %q", e)
-	}
-	if _, err := os.Stat(strings.TrimSpace(f.read("keypath"))); !os.IsNotExist(err) {
-		t.Fatalf("key file left behind after failure: %v", err)
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "login.release")); err == nil {
+			return
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("browser barrier was not released")
+		case <-tick.C:
+		}
 	}
 }
 
 func TestTailnetJoinWithBrowser(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input map[string]any
+	}{
+		{"omitted", map[string]any{"loginServer": "https://hs.example.test"}},
+		{"empty", map[string]any{"loginServer": "https://hs.example.test", "authKey": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { exerciseTailnetJoinWithBrowser(t, tc.input) })
+	}
+}
+
+func exerciseTailnetJoinWithBrowser(t *testing.T, input map[string]any) {
+	t.Helper()
 	f := newFakeCLI(t, needsLoginStatus)
 	f.write(t, "after-login.json", authURLStatus)
-	f.write(t, "login.block", "")
+	f.write(t, "login.barrier", "")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "helper-bin", executable+"\n")
 	browser := &browserLog{}
-	m := tailnetManager(t, f.path, browser)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := tailnetManagerWithContext(t, ctx, f.path, browser)
+	t.Cleanup(func() {
+		cancel()
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			m.tailnet.mu.Lock()
+			pending := m.tailnet.pending
+			m.tailnet.mu.Unlock()
+			if !pending {
+				return
+			}
+			select {
+			case <-deadline.C:
+				t.Error("fake browser login did not finish during cleanup")
+				return
+			case <-tick.C:
+			}
+		}
+	})
 	h := m.Handler()
-	data, e := call(t, h, "tailnet-join", map[string]any{"loginServer": "https://hs.example.test"})
+	data, e := call(t, h, "tailnet-join", input)
 	if e != "" {
 		t.Fatal(e)
 	}
@@ -332,6 +358,16 @@ func TestTailnetJoinWithBrowser(t *testing.T) {
 		t.Fatalf("login args: %q", f.read("args"))
 	}
 
+	// Confirm the fake child reached its barrier before checking pending state.
+	entered := filepath.Join(f.dir, "login.entered")
+	for deadline := time.Now().Add(5 * time.Second); ; testSleep() {
+		if _, err := os.Stat(entered); err == nil {
+			break
+		} else if !os.IsNotExist(err) || time.Now().After(deadline) {
+			t.Fatalf("fake browser login did not enter barrier: %v", err)
+		}
+	}
+
 	// The login is still running: a second join is refused and status shows it.
 	if _, e = call(t, h, "tailnet-join", map[string]any{"loginServer": "https://hs.example.test"}); !strings.Contains(e, "already in progress") {
 		t.Fatalf("second join: %q", e)
@@ -341,6 +377,10 @@ func TestTailnetJoinWithBrowser(t *testing.T) {
 	json.Unmarshal(data, &st)
 	if !st.LoginPending || st.AuthURL != out.AuthURL {
 		t.Fatalf("status during login: %+v", st)
+	}
+
+	if err := os.WriteFile(filepath.Join(f.dir, "login.release"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
 
 	// Once the CLI exits the login is no longer pending.

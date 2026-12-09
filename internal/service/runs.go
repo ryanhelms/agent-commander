@@ -3,10 +3,13 @@ package service
 import (
 	"agentcommander.network/hostkit"
 
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentcommander.network/hostkit/argumentdigest"
 	"agentcommander/internal/worktrees"
 )
 
@@ -168,7 +172,13 @@ func (s *service) canRead(actor string, target *Run) bool {
 		return true
 	}
 	own, _ := s.worker(actor)
-	return own != nil && own.Path == target.Path
+	if own == nil {
+		return false
+	}
+	if own == target {
+		return true
+	}
+	return own.ProjectID != "" && own.ProjectID == target.ProjectID && own.Path == target.Path
 }
 
 func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
@@ -185,12 +195,23 @@ func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
 	return r, w, nil
 }
 
-func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
+func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return outcome{}, bad("invalid run query")
+	}
+	projectIDs, filtered := query["project_id"]
+	if filtered && (len(projectIDs) != 1 || projectIDs[0] == "") {
+		return outcome{}, bad("provide one nonempty project_id")
+	}
 	runs := []*Run{}
 	for _, r := range s.agentsState().Runs {
-		if s.canRead(actor, r) {
+		if s.canRead(actor, r) && (!filtered || r.ProjectID == projectIDs[0]) {
 			runs = append(runs, r)
 		}
+	}
+	if filtered {
+		return read(map[string]any{"runs": runs, "applied_filter": map[string]string{"project_id": projectIDs[0]}}), nil
 	}
 	return read(map[string]any{"runs": runs}), nil
 }
@@ -226,9 +247,55 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 	return read(r), nil
 }
 
+// validateRunStartInput checks the original JSON before typed decoding can
+// replace Unicode or collapse aliases. Unknown fields retain their legacy
+// meaning, but invalid Unicode and duplicate names anywhere are refused.
+func validateRunStartInput(raw []byte) error {
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return bad("invalid run input")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return bad("invalid run input")
+	}
+	for _, name := range []string{"project", "path", "task", "client", "project_id", "worker_limit", "title", "test_command", "idempotency_key"} {
+		count := 0
+		for key := range fields {
+			if strings.EqualFold(key, name) {
+				count++
+			}
+		}
+		if count > 1 {
+			return bad("invalid run input")
+		}
+	}
+	return nil
+}
+
+// validatedRunStart runs after route admission and before tool synchronization
+// and hooks, then passes the exact original bytes to both hooks and handler.
+func validatedRunStart(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			respondError(w, bad("request exceeds size limit or could not be read"))
+			return
+		}
+		if err := validateRunStartInput(raw); err != nil {
+			respondError(w, err)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		next(w, r)
+	}
+}
+
 // runStartHookSubject is what a run.start hook sees: the project, the
 // harness and the task.
 func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject, bool) {
+	if validateRunStartInput(body) != nil {
+		return HookSubject{}, false
+	}
 	var in struct {
 		Path, Task, Client string
 		ProjectID          string `json:"project_id,omitempty"`
@@ -236,12 +303,21 @@ func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject
 	if json.Unmarshal(body, &in) != nil {
 		return HookSubject{}, false
 	}
-	if in.Path == "" && in.ProjectID != "" {
+	if in.ProjectID != "" {
 		s.mu.Lock()
 		if project := s.projectByID(in.ProjectID); project != nil {
-			in.Path = project.Path
+			if !utf8.ValidString(project.Path) {
+				s.mu.Unlock()
+				return HookSubject{}, false
+			}
+			if in.Path == "" {
+				in.Path = project.Path
+			}
 		}
 		s.mu.Unlock()
+	}
+	if !utf8.ValidString(in.Path) {
+		return HookSubject{}, false
 	}
 	if in.Client == "" {
 		in.Client = "claude"
@@ -250,6 +326,10 @@ func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject
 }
 
 func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
+	raw, _ := req.Context().Value(bodyKey{}).([]byte)
+	if err := validateRunStartInput(raw); err != nil {
+		return outcome{}, err
+	}
 	var in struct {
 		Project, Path, Task, Client string
 		ProjectID                   string   `json:"project_id,omitempty"`
@@ -266,9 +346,15 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 		if selected == nil {
 			return outcome{}, missing("project")
 		}
+		if !utf8.ValidString(selected.Path) {
+			return outcome{}, bad("project path is not valid UTF-8")
+		}
 		if in.Path == "" {
 			in.Path = selected.Path
 		}
+	}
+	if !utf8.ValidString(in.Path) {
+		return outcome{}, bad("project path is not valid UTF-8")
 	}
 	if strings.TrimSpace(in.Task) == "" || !filepath.IsAbs(in.Path) {
 		return outcome{}, bad("task and absolute project path are required")
@@ -291,7 +377,11 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 		return read(s.run(target)), nil
 	}
 	if in.Project == "" {
-		in.Project = filepath.Base(in.Path)
+		if selected != nil && selected.Name != "" {
+			in.Project = selected.Name
+		} else {
+			in.Project = filepath.Base(in.Path)
+		}
 	}
 	if in.Client == "" {
 		in.Client = "claude"
@@ -300,10 +390,16 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 	if err != nil {
 		return outcome{}, err
 	}
+	if !utf8.ValidString(prepared.projectPath) {
+		return outcome{}, bad("resolved project path is not valid UTF-8")
+	}
 	if selected != nil && prepared.projectPath != selected.Path {
 		return outcome{}, conflict("directory does not match the selected project")
 	}
-	project, _ := s.ensureProject(prepared.projectPath, in.Project)
+	project := selected
+	if project == nil {
+		project, _ = s.ensureProject(prepared.projectPath, in.Project)
+	}
 	title := displayTitle(in.Title)
 	if title == "" {
 		title = displayTitle(in.Task)
@@ -385,6 +481,167 @@ func (s *service) delegate(req *http.Request, actor string) (outcome, error) {
 	}
 	s.remember(key, intent, w.ID)
 	return outcome{body: w, code: 201, mutated: true, after: func() { s.launch(spec) }}, nil
+}
+
+// protectedAuthorizationHeaderValid refuses ambiguous or noncanonical
+// programmatic header maps. Go's HTTP server canonicalizes field names on
+// the wire, but an in-process caller can construct http.Header directly.
+func protectedAuthorizationHeaderValid(headers http.Header) bool {
+	for name, values := range headers {
+		if !strings.EqualFold(name, "Authorization") {
+			continue
+		}
+		if name != "Authorization" || len(values) != 1 || strings.Contains(values[0], ",") {
+			return false
+		}
+	}
+	return true
+}
+
+type protectedDelegationAuthKey struct{}
+
+// Keep only a fingerprint of the credential in the request context. This
+// binds the preflight identity to dispatch; it does not grant authority.
+type protectedDelegationAuth struct {
+	actor             string
+	credentialPresent bool
+	credentialDigest  string
+}
+
+// The caller must first validate the header's canonical name and value count.
+func protectedDelegationAuthFor(headers http.Header, actor string) protectedDelegationAuth {
+	auth := protectedDelegationAuth{actor: actor}
+	if values, present := headers["Authorization"]; present {
+		auth.credentialPresent = true
+		auth.credentialDigest = digest(values[0])
+	}
+	return auth
+}
+
+// protectedDelegateHandler checks worker run scope before reading a request
+// body. Dispatch authenticates and checks the relationship again after the
+// bounded read; the service lock is never held while reading client input.
+func (s *service) protectedDelegateHandler() http.HandlerFunc {
+	next := s.handleJSON(func(req *http.Request, actor string) (outcome, error) {
+		if !protectedAuthorizationHeaderValid(req.Header) {
+			return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+		}
+		preflight, ok := req.Context().Value(protectedDelegationAuthKey{}).(protectedDelegationAuth)
+		if !ok || preflight != protectedDelegationAuthFor(req.Header, actor) {
+			return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+		}
+		return s.protectedDelegate(req, actor)
+	})
+	return func(w http.ResponseWriter, req *http.Request) {
+		if !protectedAuthorizationHeaderValid(req.Header) {
+			respondError(w, &apiError{http.StatusUnauthorized, "invalid worker credential"})
+			return
+		}
+		s.mu.Lock()
+		actor, err := s.requestActor(req)
+		var preflight protectedDelegationAuth
+		if err == nil && actor != "" {
+			actorRun, _ := s.worker(actor)
+			if actorRun == nil || actorRun.ID != req.PathValue("run") {
+				err = denied()
+			}
+		}
+		if err == nil {
+			preflight = protectedDelegationAuthFor(req.Header, actor)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		next(w, req.WithContext(context.WithValue(req.Context(), protectedDelegationAuthKey{}, preflight)))
+	}
+}
+
+// protectedDelegate refuses this versioned operation until protected execution
+// has verified authority, placement and worker isolation. It deliberately does
+// not look up receipts, mutate state, launch a worker or invoke v1 delegation.
+func (s *service) protectedDelegate(req *http.Request, actor string) (outcome, error) {
+	// Recheck at dispatch as well as before body I/O. Never reinterpret an
+	// ambiguous or noncanonical credential header as an owner request.
+	if !protectedAuthorizationHeaderValid(req.Header) {
+		return outcome{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
+	}
+	var r *Run
+	if actor != "" {
+		// Avoid looking up or revealing the existence of another run.
+		r, _ = s.worker(actor)
+		if r == nil || r.ID != req.PathValue("run") {
+			return outcome{}, denied()
+		}
+	} else {
+		r = s.run(req.PathValue("run"))
+		if r == nil {
+			return outcome{}, missing("run")
+		}
+	}
+	raw, _ := req.Context().Value(bodyKey{}).([]byte)
+	// ValidateNetworkObject rejects malformed Unicode and duplicate decoded
+	// keys. The bounded route reads at most 1 MiB; accepted fields below are
+	// all strings, so there is no nested value or large object-key set.
+	if err := argumentdigest.ValidateNetworkObject(raw); err != nil {
+		return outcome{}, bad("expected a valid protected delegation object")
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return outcome{}, bad("expected a valid protected delegation object")
+	}
+	allowed := map[string]bool{"name": true, "task": true, "parent_id": true, "client": true, "host": true, "kind": true, "idempotency_key": true}
+	values := make(map[string]string, len(members))
+	for key, value := range members {
+		if !allowed[key] || len(value) == 0 || value[0] != '"' {
+			return outcome{}, bad("invalid protected delegation field")
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return outcome{}, bad("invalid protected delegation field")
+		}
+		values[key] = text
+	}
+	if strings.TrimSpace(values["name"]) == "" || strings.TrimSpace(values["task"]) == "" {
+		return outcome{}, bad("worker name and task are required")
+	}
+	kind := values["kind"]
+	if kind != "" && kind != "research" && kind != "review" && kind != "coding" {
+		return outcome{}, bad("worker kind must be research, review, or coding")
+	}
+	headerValues := req.Header.Values("Idempotency-Key")
+	// A comma in this header is rejected, including a single value, because
+	// an intermediary may have combined multiple instances with commas. The
+	// JSON body value remains opaque and can contain commas.
+	if len(headerValues) > 1 || len(headerValues) == 1 && strings.Contains(headerValues[0], ",") {
+		return outcome{}, bad("ambiguous idempotency key header")
+	}
+	headerKey, bodyKey := req.Header.Get("Idempotency-Key"), values["idempotency_key"]
+	if headerKey != "" && bodyKey != "" && headerKey != bodyKey {
+		return outcome{}, bad("conflicting idempotency keys")
+	}
+	if headerKey == "" {
+		headerKey = bodyKey
+	}
+	if len(headerKey) > 256 {
+		return outcome{}, bad("Idempotency-Key exceeds 256 bytes")
+	}
+	parentID := values["parent_id"]
+	if parentID == "" {
+		parentID = actor
+		if actor == "" {
+			parentID = r.CoordinatorID
+		}
+	}
+	parentRun, parent := s.worker(parentID)
+	if parent == nil || parentRun != r || (actor != "" && actor != parent.ID) {
+		return outcome{}, denied()
+	}
+	if r.Status != "running" || parent.State == "stopping" || ended(parent.State) {
+		return outcome{}, conflict("run or assigning parent is no longer active")
+	}
+	return outcome{}, &apiError{http.StatusServiceUnavailable, "protected execution is unavailable"}
 }
 
 func (s *service) output(req *http.Request, actor string) (outcome, error) {

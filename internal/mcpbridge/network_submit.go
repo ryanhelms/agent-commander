@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"agentcommander/internal/argumentdigest"
+	"agentcommander.network/hostkit/argumentdigest"
 )
 
 // decodeNetworkSubmit preserves dynamic numbers while retaining the existing

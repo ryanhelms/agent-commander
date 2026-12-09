@@ -20,6 +20,10 @@ import (
 // tool-grants.json for changes another process made.
 var toolPollInterval = time.Second
 
+// Retry a failed unchanged load at a bounded rate, including when calls
+// arrive more frequently than the background poll.
+const toolLoadRetryInterval = time.Second
+
 // ToolSource says which scoped tools the service binds. Compiled tools are
 // fixed for the life of the process. Grants bind live. With Plugins set, the
 // installed plugins bind live too, and the host owns their processes.
@@ -46,7 +50,8 @@ type toolGeneration struct {
 // toolBinding rebuilds the scoped tool registry when installed.json or
 // tool-grants.json changes, and gives each coordinator the generation that
 // was current when it was created. Building a generation never touches one a
-// worker already holds, so a running worker keeps its tools and versions.
+// worker already holds. Scoped calls retire a pinned binding when they
+// observe a different generation or a failed load.
 type toolBinding struct {
 	stateDir string
 	compiled []toolregistry.Tool
@@ -54,9 +59,12 @@ type toolBinding struct {
 	static   *plugins.Set
 	onLoad   func(*toolGeneration)
 	poll     time.Duration
+	now      func() time.Time
 
 	// reload serializes loads and the process cleanup that depends on them.
 	reload sync.Mutex
+	// nextRetry is protected by reload, as are loads and onLoad callbacks.
+	nextRetry time.Time
 	// mu guards the fields below. Take the service mutex first when both are needed.
 	mu        sync.Mutex
 	signature string
@@ -68,7 +76,7 @@ type toolBinding struct {
 func newToolBinding(stateDir string, source ToolSource) (*toolBinding, error) {
 	b := &toolBinding{
 		stateDir: stateDir, compiled: source.Compiled, host: source.Plugins,
-		pins: map[string]*toolGeneration{}, poll: toolPollInterval,
+		pins: map[string]*toolGeneration{}, poll: toolPollInterval, now: time.Now,
 	}
 	if b.host == nil {
 		// Plugin tools passed as compiled tools stay as loaded; record what
@@ -147,9 +155,9 @@ func (b *toolBinding) fileSignature() string {
 	return out.String()
 }
 
-// refresh builds a new generation when the files changed since the last
-// load. A load that fails, such as one that reads a half-written file, keeps
-// the current generation and is tried again at the next change.
+// refresh builds a new generation when the files change. A failed load keeps
+// the old generation but denies scoped calls, and retries at a bounded rate
+// even if the signature is unchanged. A new signature is tried immediately.
 func (b *toolBinding) refresh() {
 	if b == nil {
 		return
@@ -158,9 +166,9 @@ func (b *toolBinding) refresh() {
 	defer b.reload.Unlock()
 	signature := b.fileSignature()
 	b.mu.Lock()
-	same := signature == b.signature
+	same, failed := signature == b.signature, b.loadErr != nil
 	b.mu.Unlock()
-	if same {
+	if same && (!failed || b.now().Before(b.nextRetry)) {
 		return
 	}
 	generation, err := b.build()
@@ -169,11 +177,13 @@ func (b *toolBinding) refresh() {
 	if err != nil {
 		b.loadErr = err
 		b.mu.Unlock()
+		b.nextRetry = b.now().Add(toolLoadRetryInterval)
 		log.Printf("scoped tools keep their current binding: %v", err)
 		return
 	}
 	b.current, b.loadErr = generation, nil
 	b.mu.Unlock()
+	b.nextRetry = time.Time{}
 	b.report(generation)
 	if b.onLoad != nil {
 		b.onLoad(generation)
@@ -211,6 +221,28 @@ func (b *toolBinding) generationForWorker(worker string) *toolGeneration {
 		b.pins[worker] = generation
 	}
 	return generation
+}
+
+// permitsPinned requires the worker's frozen implementation and grant to
+// match the latest successfully loaded generation. An observed generation
+// change retires the old binding, including a detected revoke and regrant.
+func (b *toolBinding) permitsPinned(worker, path, id string, version int) bool {
+	if b == nil {
+		return false
+	}
+	b.refresh()
+	b.mu.Lock()
+	pinned, current, loadErr := b.pins[worker], b.current, b.loadErr
+	b.mu.Unlock()
+	if pinned == nil || current == nil || loadErr != nil || pinned != current {
+		return false
+	}
+	project := pinned.registry.Project(path)
+	if project.Path == "" {
+		return false
+	}
+	_, ok := project.Lookup(id, version)
+	return ok
 }
 
 // state returns the current generation and the error of the last load, if

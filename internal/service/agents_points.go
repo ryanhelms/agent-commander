@@ -24,6 +24,9 @@ var gitIntegration = pluginapi.VCSIntegration{
 // delegateOperation is the Agents-owned delegation contribution.
 var delegateOperation = agentsoperations.DelegateDescriptor()
 
+// protectedDelegateOperation describes the separate protected refusal route.
+var protectedDelegateOperation = agentsoperations.ProtectedDelegateDescriptor()
+
 // registerAgentsPoints declares integrations.tasks and integrations.vcs and
 // contributes Git to the second (plugin platform, item 6.14). The same call
 // declares the plugin's conversation and wall points (agentsSurfacePoints,
@@ -52,7 +55,7 @@ func registerAgentsPoints(registry *contributions.Registry) error {
 	}
 	_, err = registry.Put(owner, map[string][]json.RawMessage{
 		plugins.VCSPoint:       {git},
-		plugins.OperationPoint: {delegateOperation},
+		plugins.OperationPoint: {delegateOperation, protectedDelegateOperation},
 	})
 	return err
 }

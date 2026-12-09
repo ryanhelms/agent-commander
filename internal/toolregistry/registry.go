@@ -207,6 +207,22 @@ var toolID = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 // Load validates compiled registrations before reading the optional startup
 // grants. Configuration can grant a registered version but cannot install code.
 func Load(stateDir string, tools ...Tool) (*Registry, error) {
+	return load(func() ([]projectGrant, error) {
+		return loadGrants(filepath.Join(stateDir, "tool-grants.json"))
+	}, tools...)
+}
+
+// LoadSnapshot binds tools from one complete grant file supplied by a caller
+// that owns its storage and authorization. The bytes must contain an explicit
+// projects array, even when empty; absence is not interpreted as permission to
+// create or replace a store. This function neither reads nor writes files.
+// Callers are responsible for acquiring a trustworthy, current snapshot and
+// rechecking authorization as needed for their execution and delivery paths.
+func LoadSnapshot(raw []byte, tools ...Tool) (*Registry, error) {
+	return load(func() ([]projectGrant, error) { return parseGrants(raw) }, tools...)
+}
+
+func load(grantSource func() ([]projectGrant, error), tools ...Tool) (*Registry, error) {
 	registered := make(map[string]Registered, len(tools))
 	for _, tool := range tools {
 		descriptor := tool.Descriptor
@@ -230,7 +246,7 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 		registered[descriptor.ID] = Registered{tool: tool, schema: resolved}
 	}
 
-	grants, err := loadGrants(filepath.Join(stateDir, "tool-grants.json"))
+	grants, err := grantSource()
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +326,11 @@ func loadGrants(path string) ([]projectGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > limit {
+	return parseGrants(raw)
+}
+
+func parseGrants(raw []byte) ([]projectGrant, error) {
+	if len(raw) > 64<<10 {
 		return nil, errors.New("tool-grants.json exceeds 64 KiB")
 	}
 	var config struct {

@@ -154,7 +154,7 @@ func replaceApprovalPlugins(t *testing.T, dir string, records ...plugins.Record)
 	replaceFile(t, filepath.Join(plugins.Root(dir), "installed.json"), string(raw))
 }
 
-func TestToolApprovalKeepsThePinnedPluginPresentation(t *testing.T) {
+func TestToolApprovalPresentationAndRetiredGeneration(t *testing.T) {
 	dir := t.TempDir()
 	initial := approvalPlugin(t, dir, "1.0.0", `{"tool":"acme.test.note_create","urgency":"urgent","verbs":{"allow":"Write the note","deny":"Keep it as is"}}`)
 	replacement := approvalPlugin(t, dir, "2.0.0", `{"tool":"acme.test.note_create","urgency":"normal","verbs":{"allow":"Save the draft"}}`)
@@ -169,40 +169,40 @@ func TestToolApprovalKeepsThePinnedPluginPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldWorker := f.run()
+	pending := f.startToolCall(context.Background(), oldWorker, `{"text":"fixture"}`)
+	q := f.pendingApproval(oldWorker, "pending", nil)
+	if q.ToolCall == nil || q.ToolCall.Version != 1 || q.ToolCall.Presentation == nil ||
+		q.ToolCall.Presentation.Urgency != "urgent" || q.ToolCall.Presentation.Verbs == nil ||
+		q.ToolCall.Presentation.Verbs.Allow != "Write the note" || q.ToolCall.Presentation.Verbs.Deny != "Keep it as is" {
+		t.Fatalf("unexpected original approval call %+v", q.ToolCall)
+	}
 	replaceApprovalPlugins(t, dir, replacement)
 	newWorker := f.run()
-	for _, test := range []struct {
-		name, urgency, allow, deny string
-		worker                     LaunchSpec
-	}{
-		{"pinned", "urgent", "Write the note", "Keep it as is", oldWorker},
-		{"replacement", "normal", "Save the draft", "", newWorker},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := *f
-			f.t = t
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			done := f.startToolCall(ctx, test.worker, `{"text":"fixture"}`)
-			q := f.pendingApproval(test.worker, "pending", nil)
-			if q.ToolCall == nil || q.ToolCall.Version != 1 || q.ToolCall.Presentation == nil ||
-				q.ToolCall.Presentation.Urgency != test.urgency || q.ToolCall.Presentation.Verbs == nil ||
-				q.ToolCall.Presentation.Verbs.Allow != test.allow || q.ToolCall.Presentation.Verbs.Deny != test.deny {
-				t.Fatalf("unexpected approval call %+v", q.ToolCall)
-			}
-			if !slices.Equal(q.Choices, []QuestionChoice{
-				{ID: "allow", Label: "Allow this call"}, {ID: "deny", Label: "Refuse"},
-			}) {
-				t.Fatalf("presentation changed the reply choices: %+v", q.Choices)
-			}
-			reply := "/v1/requests/" + q.ID + "/reply"
-			f.call("POST", reply, test.worker.Token, map[string]string{"answer": "allow"}, http.StatusForbidden, "")
-			f.call("POST", reply, "", map[string]string{"answer": test.allow}, http.StatusBadRequest, "")
-			f.call("POST", reply, "", map[string]string{"answer": "deny"}, http.StatusOK, "")
-			if got := refusalOf(t, receive(t, done)); got.Refused.By != "person" || got.Refused.Request != q.ID {
-				t.Fatalf("unexpected refusal %+v", got)
-			}
-		})
+	f.call("POST", "/v1/requests/"+q.ID+"/reply", "", map[string]string{"answer": "allow"}, http.StatusOK, "")
+	if result := receive(t, pending); result.code != http.StatusForbidden {
+		t.Fatalf("retired pending call returned %d", result.code)
+	}
+	if result := receive(t, f.startToolCall(context.Background(), oldWorker, `{"text":"fixture"}`)); result.code != http.StatusForbidden {
+		t.Fatalf("retired old worker returned %d", result.code)
+	}
+	done := f.startToolCall(context.Background(), newWorker, `{"text":"fixture"}`)
+	q = f.pendingApproval(newWorker, "pending", nil)
+	if q.ToolCall == nil || q.ToolCall.Version != 1 || q.ToolCall.Presentation == nil ||
+		q.ToolCall.Presentation.Urgency != "normal" || q.ToolCall.Presentation.Verbs == nil ||
+		q.ToolCall.Presentation.Verbs.Allow != "Save the draft" || q.ToolCall.Presentation.Verbs.Deny != "" {
+		t.Fatalf("unexpected replacement approval call %+v", q.ToolCall)
+	}
+	if !slices.Equal(q.Choices, []QuestionChoice{
+		{ID: "allow", Label: "Allow this call"}, {ID: "deny", Label: "Refuse"},
+	}) {
+		t.Fatalf("presentation changed the reply choices: %+v", q.Choices)
+	}
+	reply := "/v1/requests/" + q.ID + "/reply"
+	f.call("POST", reply, newWorker.Token, map[string]string{"answer": "allow"}, http.StatusForbidden, "")
+	f.call("POST", reply, "", map[string]string{"answer": "Save the draft"}, http.StatusBadRequest, "")
+	f.call("POST", reply, "", map[string]string{"answer": "deny"}, http.StatusOK, "")
+	if got := refusalOf(t, receive(t, done)); got.Refused.By != "person" || got.Refused.Request != q.ID {
+		t.Fatalf("unexpected refusal %+v", got)
 	}
 }
 

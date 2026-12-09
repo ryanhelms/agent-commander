@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,5 +210,105 @@ func TestConsultDecisionsAndAuditAcrossDevices(t *testing.T) {
 	owner.state(t, ctx)
 	if _, why := guest.call(t, ctx, "/coordinator/submit", Submit{ID: "after-group-removal", Targets: []Target{{Resource: "worker", Action: "agent.ask", Payload: question}}}); why == "" {
 		t.Fatal("a removed group member could still submit")
+	}
+}
+
+// A receipt parsing failure must be resolved before presenting an approval.
+// This exercises the real claim, preflight, signed reply and approval queue.
+func TestCorruptReceiptPreflightRefusesBeforeApproval(t *testing.T) {
+	p := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	owner := startPeer(t, ctx, p, 0, "owner", nil)
+	guest := startPeer(t, ctx, p, 1, "guest", nil)
+	for _, peer := range []*pilotPeer{owner, guest} {
+		peer.must(t, ctx, "/tray/login", input{Handle: peer.handle}, nil)
+		peer.waitOnline(t, ctx)
+	}
+	guest.must(t, ctx, "/tray/request", input{Handle: owner.handle}, nil)
+	owner.must(t, ctx, "/tray/accept", input{Handle: guest.handle}, nil)
+	owner.must(t, ctx, "/tray/resource-add", input{ID: "worker", Name: "Owner worker", Kind: "agent", Target: owner.worker}, nil)
+	owner.must(t, ctx, "/tray/grant", input{Resource: "worker", Handle: guest.handle, Capability: "agent.ask", Approval: "ask", MaxUses: 1, BudgetTokens: 7, ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	owner.agent.mu.Lock()
+	session := owner.agent.creds.Session
+	owner.agent.mu.Unlock()
+	cfg := owner.agent.localConfig(session)
+	ledger := filepath.Join(cfg.StateDir, "device-action-receipts")
+	if err := os.MkdirAll(ledger, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ledger, "corrupt.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var submitted struct{ Children []childOutcome }
+	guest.must(t, ctx, "/coordinator/submit", Submit{ID: "corrupt-ledger", Targets: []Target{{Resource: "worker", Action: "agent.ask", Payload: json.RawMessage(`{"text":"fixture"}`)}}}, &submitted)
+	if len(submitted.Children) != 1 {
+		t.Fatal("missing submitted child")
+	}
+	childID := submitted.Children[0].ID
+	for {
+		var receipt struct{ Children []childOutcome }
+		guest.must(t, ctx, "/coordinator/receipt", map[string]string{"id": "corrupt-ledger"}, &receipt)
+		if len(receipt.Children) != 1 {
+			t.Fatal("missing child receipt")
+		}
+		child := receipt.Children[0]
+		if child.Status == "declined" {
+			if child.Result["code"] != "resource_unavailable" || len(child.Result) != 1 {
+				t.Fatalf("unexpected refusal: %+v", child.Result)
+			}
+			encoded, _ := json.Marshal(child.Result)
+			if strings.Contains(string(encoded), cfg.StateDir) || strings.Contains(string(encoded), "corrupt.json") {
+				t.Fatal("refusal disclosed a local path")
+			}
+			break
+		}
+		if !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("unavailable preflight did not return a refusal")
+		}
+	}
+	var pending struct{ Approvals []Approval }
+	owner.must(t, ctx, "/tray/approvals", input{}, &pending)
+	if slices.ContainsFunc(pending.Approvals, func(a Approval) bool { return a.ID == childID }) {
+		t.Fatal("unreadable receipt inventory queued an approval")
+	}
+	if owner.turns.Load() != 0 {
+		t.Fatal("unreadable receipt inventory executed the action")
+	}
+	// The relay claim occurs before preflight and can consume its allowance.
+	var remoteGrants struct{ Grants []control.Grant }
+	if err := owner.agent.remote(ctx, session, "GET", "/v1/grants", nil, &remoteGrants); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(remoteGrants.Grants, func(g control.Grant) bool {
+		return g.Resource == "worker" && g.Handle == guest.handle && slices.ContainsFunc(g.Limits, func(l control.LimitUsage) bool { return l.Action == "agent.ask" && l.Used == 1 })
+	}) {
+		t.Fatal("the relay claim did not record the consumed use")
+	}
+	// Removing the fixture does not refund or silently retry that claim.
+	if err := os.Remove(filepath.Join(ledger, "corrupt.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, why := guest.call(t, ctx, "/coordinator/submit", Submit{ID: "after-refusal", Targets: []Target{{Resource: "worker", Action: "agent.ask", Payload: json.RawMessage(`{"text":"fixture"}`)}}})
+	if why == "" {
+		for {
+			var receipt struct{ Children []childOutcome }
+			guest.must(t, ctx, "/coordinator/receipt", map[string]string{"id": "after-refusal"}, &receipt)
+			if len(receipt.Children) != 1 {
+				t.Fatal("missing follow-up outcome")
+			}
+			if receipt.Children[0].Status == "denied" {
+				break
+			}
+			if receipt.Children[0].Status != "pending" && receipt.Children[0].Status != "processing" {
+				t.Fatalf("relay unexpectedly accepted another use: %s", receipt.Children[0].Status)
+			}
+			if !wait(ctx, 100*time.Millisecond) {
+				t.Fatal("waiting for the debited allowance")
+			}
+		}
+	}
+	if owner.turns.Load() != 0 {
+		t.Fatal("a subsequent request executed after the debited allowance")
 	}
 }

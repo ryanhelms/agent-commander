@@ -799,11 +799,19 @@ func (m *Manager) Handler() http.Handler {
 			return
 		case "tailnet-status", "tailnet-join", "tailnet-relays":
 			var in tailnetInput
-			d := json.NewDecoder(bytes.NewReader(raw))
-			d.DisallowUnknownFields()
-			if e = d.Decode(&in); e != nil {
-				reply(w, nil, errors.New("invalid request"))
-				return
+			if verb == "tailnet-join" {
+				in, e = decodeTailnetJoin(raw)
+				if e != nil {
+					reply(w, nil, e)
+					return
+				}
+			} else {
+				d := json.NewDecoder(bytes.NewReader(raw))
+				d.DisallowUnknownFields()
+				if e = d.Decode(&in); e != nil {
+					reply(w, nil, errors.New("invalid request"))
+					return
+				}
 			}
 			res, e := m.tailnetVerb(r.Context(), verb, in)
 			reply(w, res, e)

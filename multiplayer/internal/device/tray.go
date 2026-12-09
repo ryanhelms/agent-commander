@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander.network/hostkit/repocredentials"
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/identity"
@@ -870,7 +871,7 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 		for k, v := range a.creds.Tokens {
 			next.Tokens[k] = v
 		}
-		next.Tokens[key(s.User+"|"+in.Resource)] = in.Token
+		next.Tokens[repocredentials.LegacyKey(s.User, in.Resource)] = in.Token
 		if e := a.persistCredentials(next); e != nil {
 			return nil, e
 		}

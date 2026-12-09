@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,7 +82,7 @@ func (f *fixture) callEcho(w LaunchSpec, code int) {
 
 // The plan's acceptance check for item 1.3: a grant written by another
 // process while the service runs reaches the next coordinator, and a running
-// coordinator keeps the tools it started with.
+// coordinator keeps its implementation but current grants can narrow access.
 func TestGrantBindsForTheNextCoordinator(t *testing.T) {
 	f := newToolFixture(t, echoTool())
 	before := f.run()
@@ -104,14 +106,14 @@ func TestGrantBindsForTheNextCoordinator(t *testing.T) {
 	if ids := f.scopedTools(after); len(ids) != 0 {
 		t.Fatalf("coordinator started after the revoke lists %v", ids)
 	}
-	if ids := f.scopedTools(granted); !slices.Equal(ids, []string{"acme.test.echo"}) {
-		t.Fatalf("a revoke took the tool from a running coordinator: %v", ids)
+	if ids := f.scopedTools(granted); len(ids) != 0 {
+		t.Fatalf("revoked tool remained visible to a running coordinator: %v", ids)
 	}
-	f.callEcho(granted, http.StatusOK)
+	f.callEcho(granted, http.StatusForbidden)
 }
 
-// A file that does not parse, or names a checkout that is gone, keeps the
-// tools already bound. The next good file binds.
+// Invalid or unavailable observed grants deny calls; a later good file binds
+// a new generation for new coordinators.
 func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	f := newToolFixture(t, echoTool())
 	grantEcho(t, f.dir, f.dir)
@@ -127,10 +129,10 @@ func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	} {
 		replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), bad.file)
 		next := f.run()
-		if ids := f.scopedTools(next); !slices.Equal(ids, []string{"acme.test.echo"}) {
+		if ids := f.scopedTools(next); len(ids) != 0 {
 			t.Fatalf("after %q, a new coordinator lists %v", bad.file, ids)
 		}
-		f.callEcho(granted, http.StatusOK)
+		f.callEcho(granted, http.StatusForbidden)
 		body := f.call(http.MethodGet, "/v1/plugins", "", nil, bad.page, "")
 		if list := decodePlugins(t, body); bad.page == http.StatusOK && (list.LoadError == "" || list.RestartRequired) {
 			t.Fatalf("after %q, the Plugins page shows %s", bad.file, body)
@@ -143,6 +145,222 @@ func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	if list := decodePlugins(t, f.call(http.MethodGet, "/v1/plugins", "", nil, http.StatusOK, "")); list.LoadError != "" {
 		t.Fatalf("load error kept after a good file: %q", list.LoadError)
 	}
+}
+
+func TestScopedToolFailedLoadRetriesUnchangedSignature(t *testing.T) {
+	dir := t.TempDir()
+	grantEcho(t, dir, dir)
+	attempts := 0
+	fail := false
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(json.RawMessage) (toolregistry.Handler, error) {
+		attempts++
+		if fail {
+			return nil, errors.New("temporary fixture failure")
+		}
+		return echoTool().Run, nil
+	}
+	b, err := newToolBinding(dir, ToolSource{Compiled: []toolregistry.Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	b.now = func() time.Time { return now }
+	b.pin("old")
+	if !b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 1 {
+		t.Fatal("initial grant did not bind")
+	}
+	callbacks := 0
+	b.onLoad = func(g *toolGeneration) {
+		callbacks++
+		if current, loadErr := b.state(); current != g || loadErr != nil {
+			t.Error("callback did not observe the successful load")
+		}
+	}
+
+	fail = true
+	grantEcho(t, dir, dir)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 2 {
+		t.Fatal("failed load did not deny the old binding")
+	}
+	failedSignature := b.fileSignature()
+	b.pin("during-failure")
+	now = now.Add(toolLoadRetryInterval - time.Nanosecond)
+	for i := 0; i < 3; i++ {
+		if b.permitsPinned("during-failure", dir, "acme.test.echo", 1) || attempts != 2 {
+			t.Fatal("failed load was admitted or retried before the deadline")
+		}
+	}
+	if callbacks != 0 {
+		t.Fatal("failed load published a generation")
+	}
+
+	now = now.Add(time.Nanosecond)
+	if b.fileSignature() != failedSignature {
+		t.Fatal("fixture changed its file signature before the retry")
+	}
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 3 || callbacks != 0 {
+		t.Fatal("failed retry did not remain denied")
+	}
+	now = now.Add(toolLoadRetryInterval - time.Nanosecond)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 3 {
+		t.Fatal("repeated failure was not throttled")
+	}
+	fail = false
+	now = now.Add(time.Nanosecond)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 4 || callbacks != 1 {
+		t.Fatal("retry did not retire the old binding and publish one generation")
+	}
+	if b.permitsPinned("during-failure", dir, "acme.test.echo", 1) {
+		t.Fatal("coordinator pinned during a failure regained the old binding")
+	}
+	b.pin("new")
+	if !b.permitsPinned("new", dir, "acme.test.echo", 1) || attempts != 4 {
+		t.Fatal("new coordinator did not use the recovered generation")
+	}
+}
+
+func TestScopedToolFailedLoadRetriesNewSignatureImmediately(t *testing.T) {
+	dir := t.TempDir()
+	grantEcho(t, dir, dir)
+	attempts := 0
+	fail := false
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(json.RawMessage) (toolregistry.Handler, error) {
+		attempts++
+		if fail {
+			return nil, errors.New("temporary fixture failure")
+		}
+		return echoTool().Run, nil
+	}
+	b, err := newToolBinding(dir, ToolSource{Compiled: []toolregistry.Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	b.now = func() time.Time { return now }
+	b.pin("old")
+	fail = true
+	grantEcho(t, dir, dir)
+	if b.permitsPinned("old", dir, "acme.test.echo", 1) || attempts != 2 {
+		t.Fatal("failed load did not deny")
+	}
+	fail = false
+	grantEcho(t, dir, dir)
+	b.refresh()
+	if attempts != 3 {
+		t.Fatal("new signature did not trigger an immediate retry")
+	}
+	b.pin("new")
+	if !b.permitsPinned("new", dir, "acme.test.echo", 1) {
+		t.Fatal("new coordinator did not use the recovered generation")
+	}
+}
+
+func TestScopedToolRevocationAndRegrantRetireRunningBinding(t *testing.T) {
+	f := newToolFixture(t, echoTool())
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	f.callEcho(worker, http.StatusOK)
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	grantEcho(t, f.dir, f.dir)
+	// The final grant has the same values, but the old binding is retired.
+	body := f.call(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", worker.Token,
+		toolregistry.Invocation{ID: "acme.test.echo", Version: 1, Arguments: json.RawMessage(`{}`)}, http.StatusForbidden, "")
+	if !strings.Contains(string(body), "start a new coordinator") {
+		t.Fatalf("missing recovery guidance: %s", body)
+	}
+	f.callEcho(f.run(), http.StatusOK)
+}
+
+func TestScopedToolSettingsChangeRetiresRunningBinding(t *testing.T) {
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(raw json.RawMessage) (toolregistry.Handler, error) {
+		var settings struct {
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return nil, err
+		}
+		return func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+			return json.Marshal(settings)
+		}, nil
+	}
+	f := newToolFixture(t, tool)
+	grant := func(value string) {
+		replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[{"path":"`+f.dir+`","tools":{"acme.test.echo":{"version":1,"settings":{"value":"`+value+`"}}}}]}`)
+	}
+	grant("one")
+	worker := f.run()
+	f.callEcho(worker, http.StatusOK)
+	grant("two")
+	f.callEcho(worker, http.StatusForbidden)
+	f.callEcho(f.run(), http.StatusOK)
+}
+
+func TestScopedToolRevocationDuringIOHidesResult(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	tool := echoTool()
+	tool.Run = func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+		close(started)
+		<-release
+		return json.RawMessage(`{"private":"result"}`), nil
+	}
+	f := newToolFixture(t, tool)
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	request := httptest.NewRequest(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", strings.NewReader(`{"id":"acme.test.echo","version":1,"arguments":{}}`))
+	request.Header.Set("Authorization", "Bearer "+worker.Token)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response := httptest.NewRecorder(); f.api.ServeHTTP(response, request); done <- response }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool did not start")
+	}
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	close(release)
+	select {
+	case response := <-done:
+		if response.Code != http.StatusForbidden || strings.Contains(response.Body.String(), "private") || !strings.Contains(response.Body.String(), "withheld") {
+			t.Fatalf("revoked result returned %d %s", response.Code, response.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool call did not finish")
+	}
+}
+
+func TestScopedToolRejectsAmbiguousInvocationEnvelope(t *testing.T) {
+	var calls atomic.Int32
+	tool := echoTool()
+	tool.Run = func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+		calls.Add(1)
+		return json.RawMessage(`{"ok":true}`), nil
+	}
+	f := newToolFixture(t, tool)
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	for _, body := range []string{
+		`{"id":"acme.test.echo","ID":"acme.test.echo","version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","\u0069d":"acme.test.echo","version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","version":1,"Version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","version":1,"arguments":{},"Arguments":{}}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+worker.Token)
+		response := httptest.NewRecorder()
+		f.api.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("ambiguous envelope answered %d", response.Code)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("ambiguous envelope executed a tool")
+	}
+	f.callEcho(worker, http.StatusOK)
 }
 
 func TestEndedCoordinatorReleasesItsTools(t *testing.T) {

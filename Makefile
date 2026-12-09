@@ -21,7 +21,7 @@ PG_FORMULA ?= postgresql@17
 # Resolves the agent-acp SDK checkouts from any checkout or worktree.
 SDK_GOWORK := $(shell sh packaging/sdk-workspace.sh)
 
-.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-contracts test-native test-native-ci test-native-focus test-multiplayer-docker smoke run reload dev generate \
+.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-broker-offline test-contracts test-native test-native-ci test-native-focus test-multiplayer-docker smoke run reload dev generate \
 	qa-native qa-native-build qa-native-status qa-native-stop qa-native-refresh
 
 define build-app-ui
@@ -121,6 +121,12 @@ generate:
 test:
 	GOWORK="$(SDK_GOWORK)" go test ./...
 	cd multiplayer && go test ./...
+	cd multiplayer/hostkit && GOWORK=off go test ./...
+
+test-broker-offline:
+	PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s packaging -p 'test_broker_offline_isolated_memory.py'
+
+test-native-ci: test-broker-offline
 
 test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen

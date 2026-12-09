@@ -15,7 +15,7 @@ trap cleanup EXIT
 
 contract_paths=(
   plugin-api internal/mcpbridge internal/service internal/hosted
-  multiplayer/internal/device
+  multiplayer/internal/device multiplayer/hostkit
   Sources/AgentCommander/PluginContract.generated.swift
   Sources/AgentCommander/ContractCatalog.generated.swift
   design/PLUGIN-PLATFORM.md design/system/tokens.json

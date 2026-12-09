@@ -188,7 +188,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	for i := len(s.agentsState().Runs) - 1; !in.ChatReply && i >= 0; i-- {
 		r := s.agentsState().Runs[i]
 		if r.ID != anchor.ID && (r.WorkspaceHandoffDestination != in.Workspace ||
-			r.Path != anchor.Path || r.Client != anchor.Client) {
+			r.ProjectID != anchor.ProjectID || r.Path != anchor.Path || r.Client != anchor.Client) {
 			continue
 		}
 		if r.ID != anchor.ID && !in.AutoStart && !in.ManualStart {
@@ -242,7 +242,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 		if err != nil {
 			return outcome{}, err
 		}
-		run = &Run{ID: randomID("r-"), Project: anchor.Project, Path: anchor.Path, Task: in.Text,
+		run = &Run{ID: randomID("r-"), Project: anchor.Project, ProjectID: anchor.ProjectID, Path: anchor.Path, Task: in.Text,
 			Client: anchor.Client, Title: displayTitle(in.Title), Branch: prepared.branch, CreatedAt: timestamp(),
 			Status: "running", WorkerLimit: anchor.WorkerLimit, Requests: []*Question{},
 			TestCommand: anchor.TestCommand, WorkspaceHandoffDestination: in.Workspace, InitialWorkspaceHandoffID: id}
